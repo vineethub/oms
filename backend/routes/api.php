@@ -3,6 +3,7 @@
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\CustomerController;
+use App\Http\Controllers\Api\ProductController;
 
 
 Route::get('/user', function (Request $request) {
@@ -37,5 +38,25 @@ Route::middleware(['auth:sanctum', 'organization'])
         Route::middleware('permission:delete-customers')->delete(
             '/customers/{customer}',
             [CustomerController::class, 'destroy']
+        );
+        // Product APIs
+        Route::middleware('permission:view-products')->group(function () {
+            Route::get('/products', [ProductController::class, 'index']);
+            Route::get('/products/{product}', [ProductController::class, 'show']);
+        });
+
+        Route::middleware('permission:create-products')->post(
+            '/products',
+            [ProductController::class, 'store']
+        );
+
+        Route::middleware('permission:update-products')->put(
+            '/products/{product}',
+            [ProductController::class, 'update']
+        );
+
+        Route::middleware('permission:delete-products')->delete(
+            '/products/{product}',
+            [ProductController::class, 'destroy']
         );
     });
