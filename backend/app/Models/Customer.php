@@ -10,7 +10,11 @@ use App\Models\Scopes\OrganizationScope;
 class Customer extends Model
 {
     protected $fillable = [
-        
+        'name',
+        'email',
+        'phone',
+        'address',
+        'status',
     ];
     protected static function booted(): void
     {
