@@ -198,7 +198,7 @@ class OrderController extends Controller
     }
 
 
-    public function update(Request $request, Order $order)
+    public function update(Request $request, Order $order, ActivityLogService $activityLogService)
     {
         $validated = $request->validate([
             'customer_id' => ['sometimes', 'required', 'integer', 'exists:customers,id'],
@@ -212,7 +212,7 @@ class OrderController extends Controller
             'items.*.quantity' => ['required_with:items', 'integer', 'min:1'],
         ]);
 
-        return DB::transaction(function () use ($request, $order, $validated) {
+        return DB::transaction(function () use ($request, $order, $validated, $activityLogService) {
 
             $order = Order::whereKey($order->id)
                 ->lockForUpdate()
@@ -310,6 +310,26 @@ class OrderController extends Controller
 
             $order->version++;
             $order->save();
+
+            $activityLogService->log(
+                $order,
+                'updated',
+                'Order ' . $order->order_number . ' was updated.',
+                [
+                    'updated_fields' => array_keys(
+                        array_intersect_key(
+                            $validated,
+                            array_flip([
+                                'customer_id',
+                                'order_date',
+                                'priority',
+                                'discount',
+                                'items',
+                            ])
+                        )
+                    ),
+                ]
+            );
 
             return response()->json([
                 'success' => true,

@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\CustomerController;
 use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\InventoryController;
 use App\Http\Controllers\Api\OrderController;
+use App\Http\Controllers\Api\ActivityLogController;
 
 
 Route::get('/user', function (Request $request) {
@@ -100,5 +101,10 @@ Route::middleware(['auth:sanctum', 'organization'])
         Route::middleware('permission:assign-orders')->patch(
             '/orders/{order}/assign',
             [OrderController::class, 'assign']
+        );
+
+        Route::middleware('permission:view-orders')->get(
+            '/orders/{order}/activities',
+            [ActivityLogController::class, 'orderHistory']
         );
     });
