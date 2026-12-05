@@ -12,6 +12,7 @@ use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Rule;
 use App\Models\InventoryTransaction;
 use App\Services\ActivityLogService;
+use Illuminate\Http\JsonResponse;
 
 class OrderController extends Controller
 {
@@ -618,6 +619,35 @@ class OrderController extends Controller
             ]);
         });
     }
+
+    
+    public function destroy(
+        Order $order,
+        ActivityLogService $activityLogService
+    ): JsonResponse {
+        if (!in_array($order->status, ['draft', 'cancelled'], true)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Only draft or cancelled orders can be deleted.',
+            ], 422);
+        }
+
+        DB::transaction(function () use ($order, $activityLogService) {
+            $activityLogService->log(
+                $order,
+                'deleted',
+                "Order {$order->order_number} was deleted."
+            );
+
+            $order->delete();
+        });
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Order deleted successfully.',
+        ]);
+    }
+
 
 
 }

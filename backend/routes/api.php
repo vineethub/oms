@@ -111,6 +111,10 @@ Route::middleware(['auth:sanctum', 'organization'])
             [ActivityLogController::class, 'orderHistory']
         );
 
+        Route::middleware('permission:delete-orders')->delete(
+            '/orders/{order}', 
+            [OrderController::class, 'destroy']);
+
         // Dashboard API
         Route::middleware('permission:view-dashboard')->get(
             '/dashboard',

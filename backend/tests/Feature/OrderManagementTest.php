@@ -85,6 +85,28 @@ class OrderManagementTest extends TestCase
         return $user;
     }
 
+    private function createOrder(): Order
+    {
+        $response = $this->actingAs($this->admin, 'sanctum')
+            ->postJson('/api/organization/orders', [
+                'customer_id' => $this->customer->id,
+                'order_date' => now()->toDateString(),
+                'priority' => 'normal',
+                'discount' => 0,
+                'items' => [
+                    [
+                        'product_id' => $this->product->id,
+                        'quantity' => 1,
+                    ],
+                ],
+            ]);
+
+        $response->assertCreated();
+
+        return Order::withoutGlobalScopes()
+            ->findOrFail($response->json('data.id'));
+    }
+
     public function test_admin_can_create_an_order(): void
     {
         $response = $this->actingAs($this->admin, 'sanctum')
@@ -1379,4 +1401,76 @@ class OrderManagementTest extends TestCase
 
         $response->assertForbidden();
     }
+
+
+    public function test_admin_can_delete_draft_order(): void
+    {
+        $order = $this->createOrder();
+
+        $order->status = 'draft';
+        $order->save();
+
+        $response = $this->actingAs($this->admin, 'sanctum')
+            ->deleteJson('/api/organization/orders/' . $order->id);
+
+        $response->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertSoftDeleted('orders', [
+            'id' => $order->id,
+        ]);
+    }
+
+    public function test_admin_can_delete_cancelled_order(): void
+    {
+        $order = $this->createOrder();
+
+        $order->status = 'cancelled';
+        $order->save();
+
+        $response = $this->actingAs($this->admin, 'sanctum')
+            ->deleteJson('/api/organization/orders/' . $order->id);
+
+        $response->assertOk();
+
+        $this->assertSoftDeleted('orders', [
+            'id' => $order->id,
+        ]);
+    }
+
+        public function test_admin_cannot_delete_pending_order(): void
+        {
+            $order = $this->createOrder();
+
+            $response = $this->actingAs($this->admin, 'sanctum')
+                ->deleteJson('/api/organization/orders/' . $order->id);
+
+            $response->assertUnprocessable()
+                ->assertJsonPath('success', false);
+
+            $this->assertDatabaseHas('orders', [
+                'id' => $order->id,
+                'deleted_at' => null,
+            ]);
+        }
+
+    public function test_deleting_order_creates_activity_log(): void
+    {
+        $order = $this->createOrder();
+
+        $order->status = 'draft';
+        $order->save();
+
+        $response = $this->actingAs($this->admin, 'sanctum')
+            ->deleteJson('/api/organization/orders/' . $order->id);
+
+        $response->assertOk();
+
+        $this->assertDatabaseHas('activity_logs', [
+            'subject_type' => Order::class,
+            'subject_id' => $order->id,
+            'action' => 'deleted',
+        ]);
+    }
+
 }
