@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\ActivityLogController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\UserController;
+use App\Http\Controllers\Api\Platform\OrganizationController as PlatformOrganizationController;
 
 
 Route::get('/user', function (Request $request) {
@@ -135,6 +136,33 @@ Route::middleware(['auth:sanctum', 'organization'])
         Route::middleware('permission:update-users')->patch(
             '/users/{user}/status',
             [UserController::class, 'updateStatus']
+        );
+
+    });
+
+  // Platform Super Admin routes
+ Route::middleware(['auth:sanctum', 'platform.admin'])
+    ->prefix('platform')
+    ->group(function () {
+
+        Route::get(
+            '/organizations',
+            [PlatformOrganizationController::class, 'index']
+        );
+
+        Route::post(
+            '/organizations',
+            [PlatformOrganizationController::class, 'store']
+        );
+
+        Route::get(
+            '/organizations/{organization}',
+            [PlatformOrganizationController::class, 'show']
+        );
+        
+        Route::put(
+            '/organizations/{organization}',
+            [PlatformOrganizationController::class, 'update']
         );
 
     });
