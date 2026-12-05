@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Rule;
 use App\Models\InventoryTransaction;
+use App\Services\ActivityLogService;
 
 class OrderController extends Controller
 {
@@ -69,7 +70,7 @@ class OrderController extends Controller
             'data' => $orders,
         ]);
     }
-    public function store(Request $request)
+    public function store(Request $request, ActivityLogService $activityLogService)
     {
         $validated = $request->validate([
             'customer_id' => ['required', 'integer', 'exists:customers,id'],
@@ -95,7 +96,8 @@ class OrderController extends Controller
             $request,
             $validated,
             $organizationId,
-            $customer
+            $customer,
+            $activityLogService
         ) {
             $subtotal = 0;
             $orderItems = [];
@@ -161,6 +163,17 @@ class OrderController extends Controller
             $order->save();
 
             $order->items()->createMany($orderItems);
+
+            $activityLogService->log(
+                $order,
+                'created',
+                'Order ' . $order->order_number . ' was created.',
+                [
+                    'order_number' => $order->order_number,
+                    'status' => $order->status,
+                    'total' => $order->total,
+                ]
+            );
 
             return response()->json([
                 'success' => true,
@@ -312,7 +325,7 @@ class OrderController extends Controller
     }
 
 
-    public function updateStatus(Request $request, Order $order)
+    public function updateStatus(Request $request, Order $order, ActivityLogService $activityLogService)
     {
         $validated = $request->validate([
             'status' => [
@@ -322,7 +335,7 @@ class OrderController extends Controller
             'version' => ['required', 'integer', 'min:1'],
         ]);
 
-        return DB::transaction(function () use ($request, $order, $validated) {
+        return DB::transaction(function () use ($request, $order, $validated, $activityLogService) {
 
             $order = Order::whereKey($order->id)
                 ->lockForUpdate()
@@ -330,6 +343,8 @@ class OrderController extends Controller
 
             $user = $request->user();
             $newStatus = $validated['status'];
+
+            $oldStatus = $order->status;
 
             // Check optimistic locking.
             if ($order->version !== (int) $validated['version']) {
@@ -468,6 +483,16 @@ class OrderController extends Controller
             $order->version++;
             $order->save();
 
+            $activityLogService->log(
+                $order,
+                'status_changed',
+                'Order ' . $order->order_number . ' status changed from ' . $oldStatus . ' to ' . $newStatus . '.',
+                [
+                    'old_status' => $oldStatus,
+                    'new_status' => $newStatus,
+                ]
+            );
+
             return response()->json([
                 'success' => true,
                 'message' => 'Order status updated successfully.',
@@ -481,14 +506,14 @@ class OrderController extends Controller
         });
     }
 
-    public function assign(Request $request, Order $order)
+    public function assign(Request $request, Order $order, ActivityLogService $activityLogService)
     {
         $validated = $request->validate([
             'assigned_to' => ['required', 'integer', 'exists:users,id'],
             'version' => ['required', 'integer', 'min:1'],
         ]);
 
-        return DB::transaction(function () use ($request, $order, $validated) {
+        return DB::transaction(function () use ($request, $order, $validated, $activityLogService) {
 
             $order = Order::whereKey($order->id)
                 ->lockForUpdate()
@@ -535,6 +560,16 @@ class OrderController extends Controller
             $order->assigned_to = $employee->id;
             $order->version++;
             $order->save();
+
+            $activityLogService->log(
+                $order,
+                'assigned',
+                'Order ' . $order->order_number . ' was assigned to ' . $employee->name . '.',
+                [
+                    'assigned_to' => $employee->id,
+                    'assigned_to_name' => $employee->name,
+                ]
+            );
 
             return response()->json([
                 'success' => true,
