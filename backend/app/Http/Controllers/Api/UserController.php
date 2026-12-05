@@ -120,8 +120,7 @@ class UserController extends Controller
                 'required',
                 'string',
                 Rule::in(['Admin', 'Manager', 'Staff']),
-            ],
-            'is_active' => ['sometimes', 'required', 'boolean'],
+            ]
         ]);
 
         if (empty($validated)) {
@@ -139,13 +138,7 @@ class UserController extends Controller
             abort(403, 'You cannot change your own role.');
         }
 
-        // Prevent users from deactivating themselves.
-        if (
-            $user->id === $actor->id &&
-            ($validated['is_active'] ?? true) === false
-        ) {
-            abort(403, 'You cannot deactivate your own account.');
-        }
+    
 
         // Managers cannot assign the Admin role.
         if (
@@ -164,10 +157,6 @@ class UserController extends Controller
                 $user->email = $validated['email'];
             }
 
-            if (array_key_exists('is_active', $validated)) {
-                $user->is_active = $validated['is_active'];
-            }
-
             $user->save();
 
             if (isset($validated['role'])) {
@@ -175,11 +164,79 @@ class UserController extends Controller
             }
         });
 
+        $user->refresh()->load('roles:id,name');
+
         return response()->json([
             'success' => true,
             'message' => 'User updated successfully.',
-            'data' => $user->fresh()->load('roles:id,name'),
+            'data' => [
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'is_active' => $user->is_active,
+                'created_at' => $user->created_at,
+                'roles' => $user->roles->pluck('name'),
+            ],
         ]);
     }
+
+    public function updateStatus(Request $request, User $user)
+    {
+        $actor = $request->user();
+
+        // Ensure the employee belongs to the same organization.
+        if (
+            (int) $user->organization_id !== (int) $actor->organization_id ||
+            $user->is_platform_admin
+        ) {
+            abort(404, 'User not found.');
+        }
+
+        $isAdmin = $actor->hasRole('Admin');
+        $isManager = $actor->hasRole('Manager') && !$isAdmin;
+
+        // Managers can manage Staff accounts only.
+        if ($isManager && !$user->hasRole('Staff')) {
+            abort(403, 'Managers can only manage Staff accounts.');
+        }
+
+        $validated = $request->validate([
+            'is_active' => ['required', 'boolean'],
+        ]);
+
+        $newStatus = filter_var(
+            $validated['is_active'],
+            FILTER_VALIDATE_BOOLEAN
+        );
+
+        // Users cannot deactivate themselves.
+        if ($user->id === $actor->id && !$newStatus) {
+            abort(403, 'You cannot deactivate your own account.');
+        }
+
+        DB::transaction(function () use ($user, $newStatus) {
+            $user->is_active = $newStatus;
+            $user->save();
+
+            // Revoke all existing Sanctum tokens on deactivation.
+            if (!$newStatus) {
+                $user->tokens()->delete();
+            }
+        });
+
+        return response()->json([
+            'success' => true,
+            'message' => $newStatus
+                ? 'User activated successfully.'
+                : 'User deactivated successfully.',
+            'data' => [
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'is_active' => $user->is_active,
+            ],
+        ]);
+    }
+
 
 }

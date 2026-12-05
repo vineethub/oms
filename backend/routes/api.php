@@ -132,4 +132,9 @@ Route::middleware(['auth:sanctum', 'organization'])
             [UserController::class, 'update']
         );
 
+        Route::middleware('permission:update-users')->patch(
+            '/users/{user}/status',
+            [UserController::class, 'updateStatus']
+        );
+
     });
