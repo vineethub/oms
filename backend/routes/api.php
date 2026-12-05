@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\CustomerController;
 use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\InventoryController;
+use App\Http\Controllers\Api\OrderController;
 
 
 Route::get('/user', function (Request $request) {
@@ -70,5 +71,10 @@ Route::middleware(['auth:sanctum', 'organization'])
         Route::middleware('permission:view-products')->get(
             '/products/{product}/inventory-transactions',
             [InventoryController::class, 'history']
+        );
+        // Order APIs
+        Route::middleware('permission:create-orders')->post(
+            '/orders',
+            [OrderController::class, 'store']
         );
     });
