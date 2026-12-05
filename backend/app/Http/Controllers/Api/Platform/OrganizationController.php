@@ -110,4 +110,27 @@ class OrganizationController extends Controller
             'data' => $organization->fresh(),
         ]);
     }
+
+    /**
+     * Activate or deactivate an organization.
+    */
+    public function updateStatus(Request $request, Organization $organization)
+    {
+        $validated = $request->validate([
+            'status' => ['required', 'in:active,inactive'],
+        ]);
+
+        $organization->status = $validated['status'];
+        $organization->save();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Organization status updated successfully.',
+            'data' => [
+                'id' => $organization->id,
+                'name' => $organization->name,
+                'status' => $organization->status,
+            ],
+        ]);
+    }
 }

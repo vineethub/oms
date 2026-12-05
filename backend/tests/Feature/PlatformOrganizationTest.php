@@ -155,4 +155,57 @@ class PlatformOrganizationTest extends TestCase
         ]);
     }
 
+    public function test_platform_admin_can_deactivate_organization(): void
+    {
+        $organization = $this->organizationAdmin->organization;
+
+        $response = $this->actingAs($this->platformAdmin, 'sanctum')
+            ->patchJson('/api/platform/organizations/' . $organization->id . '/status', [
+                'status' => 'inactive',
+            ]);
+
+        $response->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.status', 'inactive');
+
+        $this->assertDatabaseHas('organizations', [
+            'id' => $organization->id,
+            'status' => 'inactive',
+        ]);
+    }
+
+    public function test_users_cannot_access_organization_routes_when_organization_is_inactive(): void
+    {
+        $organization = $this->organizationAdmin->organization;
+
+        $organization->status = 'inactive';
+        $organization->save();
+
+        $response = $this->actingAs($this->organizationAdmin, 'sanctum')
+            ->getJson('/api/organization/profile');
+
+        $response->assertForbidden();
+    }
+
+    public function test_platform_admin_can_reactivate_organization(): void
+    {
+        $organization = $this->organizationAdmin->organization;
+
+        $organization->status = 'inactive';
+        $organization->save();
+
+        $response = $this->actingAs($this->platformAdmin, 'sanctum')
+            ->patchJson('/api/platform/organizations/' . $organization->id . '/status', [
+                'status' => 'active',
+            ]);
+
+        $response->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.status', 'active');
+
+        $this->assertDatabaseHas('organizations', [
+            'id' => $organization->id,
+            'status' => 'active',
+        ]);
+    }
 }

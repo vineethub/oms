@@ -165,4 +165,9 @@ Route::middleware(['auth:sanctum', 'organization'])
             [PlatformOrganizationController::class, 'update']
         );
 
+        Route::patch(
+            '/organizations/{organization}/status',
+            [PlatformOrganizationController::class, 'updateStatus']
+        );
+
     });
