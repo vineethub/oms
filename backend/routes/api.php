@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\InventoryController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\ActivityLogController;
+use App\Http\Controllers\Api\DashboardController;
 
 
 Route::get('/user', function (Request $request) {
@@ -106,5 +107,11 @@ Route::middleware(['auth:sanctum', 'organization'])
         Route::middleware('permission:view-orders')->get(
             '/orders/{order}/activities',
             [ActivityLogController::class, 'orderHistory']
+        );
+
+        // Dashboard API
+        Route::middleware('permission:view-dashboard')->get(
+            '/dashboard',
+            [DashboardController::class, 'index']
         );
     });
