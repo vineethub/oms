@@ -481,5 +481,73 @@ class OrderController extends Controller
         });
     }
 
+    public function assign(Request $request, Order $order)
+    {
+        $validated = $request->validate([
+            'assigned_to' => ['required', 'integer', 'exists:users,id'],
+            'version' => ['required', 'integer', 'min:1'],
+        ]);
+
+        return DB::transaction(function () use ($request, $order, $validated) {
+
+            $order = Order::whereKey($order->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // Check order version.
+            if ($order->version !== (int) $validated['version']) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Order has been modified. Please refresh and try again.',
+                ], 409);
+            }
+
+            // Find employee from the same organization.
+            $employee = \App\Models\User::where('id', $validated['assigned_to'])
+                ->where('organization_id', $request->user()->organization_id)
+                ->where('is_active', true)
+                ->where('is_platform_admin', false)
+                ->first();
+
+            if (!$employee) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Invalid employee or employee is inactive.',
+                ], 422);
+            }
+
+            // Only Admin and Manager can assign orders.
+            if (!$request->user()->hasAnyRole(['Admin', 'Manager'])) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'You are not authorized to assign orders.',
+                ], 403);
+            }
+
+            // Do not assign terminal orders.
+            if (in_array($order->status, ['completed', 'cancelled'])) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Cannot assign a completed or cancelled order.',
+                ], 422);
+            }
+
+            $order->assigned_to = $employee->id;
+            $order->version++;
+            $order->save();
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Order assigned successfully.',
+                'data' => $order->fresh()->load([
+                    'customer:id,name,email,phone',
+                    'creator:id,name',
+                    'assignee:id,name',
+                    'items',
+                ]),
+            ]);
+        });
+    }
+
 
 }

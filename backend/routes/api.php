@@ -96,4 +96,9 @@ Route::middleware(['auth:sanctum', 'organization'])
             '/orders/{order}/status',
             [OrderController::class, 'updateStatus']
         );
+
+        Route::middleware('permission:assign-orders')->patch(
+            '/orders/{order}/assign',
+            [OrderController::class, 'assign']
+        );
     });
