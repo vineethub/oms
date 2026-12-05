@@ -4,6 +4,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\CustomerController;
 use App\Http\Controllers\Api\ProductController;
+use App\Http\Controllers\Api\InventoryController;
 
 
 Route::get('/user', function (Request $request) {
@@ -58,5 +59,16 @@ Route::middleware(['auth:sanctum', 'organization'])
         Route::middleware('permission:delete-products')->delete(
             '/products/{product}',
             [ProductController::class, 'destroy']
+        );
+
+        // Inventory API
+        Route::middleware('permission:adjust-stock')->post(
+            '/products/{product}/adjust-stock',
+            [InventoryController::class, 'adjustStock']
+        );
+
+        Route::middleware('permission:view-products')->get(
+            '/products/{product}/inventory-transactions',
+            [InventoryController::class, 'history']
         );
     });
