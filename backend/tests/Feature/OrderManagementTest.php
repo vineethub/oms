@@ -12,6 +12,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
+use Spatie\Permission\Models\Role;
 
 class OrderManagementTest extends TestCase
 {
@@ -913,6 +914,31 @@ class OrderManagementTest extends TestCase
         );
     }
 
+    public function test_admin_can_search_orders_by_customer_name(): void
+    {
+        $this->actingAs($this->admin, 'sanctum')
+            ->postJson('/api/organization/orders', [
+                'customer_id' => $this->customer->id,
+                'order_date' => now()->toDateString(),
+                'priority' => 'normal',
+                'discount' => 0,
+                'items' => [
+                    [
+                        'product_id' => $this->product->id,
+                        'quantity' => 1,
+                    ],
+                ],
+            ])
+            ->assertCreated();
+
+        $response = $this->actingAs($this->admin, 'sanctum')
+            ->getJson('/api/organization/orders?search=' . urlencode($this->customer->name));
+
+        $response->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonCount(1, 'data.data')
+            ->assertJsonPath('data.data.0.customer.name', $this->customer->name);
+    }
     public function test_admin_can_paginate_orders(): void
     {
         // Create 3 orders.
@@ -1304,5 +1330,53 @@ class OrderManagementTest extends TestCase
             ]);
 
         $response->assertUnprocessable();
+    }
+
+    public function test_custom_role_cannot_confirm_orders(): void
+    {
+        $role = Role::create([
+            'name' => 'Supervisor',
+            'guard_name' => 'web',
+        ]);
+
+        $role->givePermissionTo('update-order-status');
+
+        $supervisor = new User();
+        $supervisor->name = 'Supervisor User';
+        $supervisor->email = 'supervisor@example.com';
+        $supervisor->password = Hash::make('password');
+        $supervisor->organization_id = $this->organization->id;
+        $supervisor->is_active = true;
+        $supervisor->is_platform_admin = false;
+        $supervisor->save();
+
+        $supervisor->assignRole($role);
+
+        $createResponse = $this->actingAs($this->admin, 'sanctum')
+            ->postJson('/api/organization/orders', [
+                'customer_id' => $this->customer->id,
+                'order_date' => now()->toDateString(),
+                'priority' => 'normal',
+                'discount' => 0,
+                'items' => [
+                    [
+                        'product_id' => $this->product->id,
+                        'quantity' => 1,
+                    ],
+                ],
+            ]);
+
+        $createResponse->assertCreated();
+
+        $orderId = $createResponse->json('data.id');
+        $version = Order::findOrFail($orderId)->version;
+
+        $response = $this->actingAs($supervisor, 'sanctum')
+            ->patchJson("/api/organization/orders/{$orderId}/status", [
+                'status' => 'confirmed',
+                'version' => $version,
+            ]);
+
+        $response->assertForbidden();
     }
 }

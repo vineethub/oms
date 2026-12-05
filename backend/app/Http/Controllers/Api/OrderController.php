@@ -37,11 +37,14 @@ class OrderController extends Controller
     
         // Search by order number
         if (!empty($validated['search'])) {
-            $query->where(
-                'order_number',
-                'like',
-                '%' . $validated['search'] . '%'
-            );
+            $search = $validated['search'];
+        
+            $query->where(function ($q) use ($search) {
+                $q->where('order_number', 'like', "%{$search}%")
+                    ->orWhereHas('customer', function ($customerQuery) use ($search) {
+                        $customerQuery->where('name', 'like', "%{$search}%");
+                    });
+            });
         }
     
         // Filter by status
@@ -392,17 +395,11 @@ class OrderController extends Controller
                 ], 422);
             }
 
-            // Staff can only process their assigned orders.
-            $isStaffOnly = $user->hasRole('Staff')
-                && !$user->hasAnyRole(['Admin', 'Manager']);
+            // Role-based status authorization.
+            $isAdminOrManager = $user->hasAnyRole(['Admin', 'Manager']);
+            $isStaff = $user->hasRole('Staff') && !$isAdminOrManager;
 
-            if ($isStaffOnly) {
-                if ((int) $order->assigned_to !== (int) $user->id) {
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'You can only update orders assigned to you.',
-                    ], 403);
-                }
+            if ($isStaff) {
 
                 if (!in_array($newStatus, ['processing', 'ready'])) {
                     return response()->json([
@@ -410,6 +407,20 @@ class OrderController extends Controller
                         'message' => 'Staff can only move assigned orders to Processing or Ready.',
                     ], 403);
                 }
+
+                if ((int) $order->assigned_to !== (int) $user->id) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'You can only update orders assigned to you.',
+                    ], 403);
+                }
+
+            } elseif (!$isAdminOrManager) {
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'You are not authorized to change order status.',
+                ], 403);
             }
 
             $order->load('items');
@@ -527,18 +538,30 @@ class OrderController extends Controller
     }
 
     public function assign(Request $request, Order $order, ActivityLogService $activityLogService)
-    {
+     {
+        // Only Admin and Manager can assign orders.
+        if (!$request->user()->hasAnyRole(['Admin', 'Manager'])) {
+            return response()->json([
+                'success' => false,
+                'message' => 'You are not authorized to assign orders.',
+            ], 403);
+        }
+    
         $validated = $request->validate([
-            'assigned_to' => ['required', 'integer', 'exists:users,id'],
+            'assigned_to' => ['required', 'integer'],
             'version' => ['required', 'integer', 'min:1'],
         ]);
-
-        return DB::transaction(function () use ($request, $order, $validated, $activityLogService) {
-
+    
+        return DB::transaction(function () use (
+            $request,
+            $order,
+            $validated,
+            $activityLogService
+        ) {
             $order = Order::whereKey($order->id)
                 ->lockForUpdate()
                 ->firstOrFail();
-
+    
             // Check order version.
             if ($order->version !== (int) $validated['version']) {
                 return response()->json([
@@ -546,29 +569,7 @@ class OrderController extends Controller
                     'message' => 'Order has been modified. Please refresh and try again.',
                 ], 409);
             }
-
-            // Find employee from the same organization.
-            $employee = \App\Models\User::where('id', $validated['assigned_to'])
-                ->where('organization_id', $request->user()->organization_id)
-                ->where('is_active', true)
-                ->where('is_platform_admin', false)
-                ->first();
-
-            if (!$employee) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Invalid employee or employee is inactive.',
-                ], 422);
-            }
-
-            // Only Admin and Manager can assign orders.
-            if (!$request->user()->hasAnyRole(['Admin', 'Manager'])) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'You are not authorized to assign orders.',
-                ], 403);
-            }
-
+    
             // Do not assign terminal orders.
             if (in_array($order->status, ['completed', 'cancelled'])) {
                 return response()->json([
@@ -576,11 +577,25 @@ class OrderController extends Controller
                     'message' => 'Cannot assign a completed or cancelled order.',
                 ], 422);
             }
-
+    
+            // Find an active employee from the same organization.
+            $employee = \App\Models\User::where('id', $validated['assigned_to'])
+                ->where('organization_id', $request->user()->organization_id)
+                ->where('is_active', true)
+                ->where('is_platform_admin', false)
+                ->first();
+    
+            if (!$employee) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Invalid employee or employee is inactive.',
+                ], 422);
+            }
+    
             $order->assigned_to = $employee->id;
             $order->version++;
             $order->save();
-
+    
             $activityLogService->log(
                 $order,
                 'assigned',
@@ -590,7 +605,7 @@ class OrderController extends Controller
                     'assigned_to_name' => $employee->name,
                 ]
             );
-
+    
             return response()->json([
                 'success' => true,
                 'message' => 'Order assigned successfully.',
