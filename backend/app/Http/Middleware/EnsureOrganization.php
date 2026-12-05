@@ -24,6 +24,13 @@ class EnsureOrganization
             ], 401);
         }
 
+        // User account must be active.
+        if (!$user->is_active) {
+            return response()->json([
+                'message' => 'Your account is inactive. Please contact your organization administrator.',
+            ], 403);
+        }
+
         // Platform admins must use platform routes.
         if ($user->is_platform_admin) {
             return response()->json([

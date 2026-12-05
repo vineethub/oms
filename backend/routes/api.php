@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\InventoryController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\ActivityLogController;
 use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\UserController;
 
 
 Route::get('/user', function (Request $request) {
@@ -114,4 +115,21 @@ Route::middleware(['auth:sanctum', 'organization'])
             '/dashboard',
             [DashboardController::class, 'index']
         );
+
+        // User Management
+        Route::middleware('permission:view-users')->get(
+            '/users',
+            [UserController::class, 'index']
+        );
+
+        Route::middleware('permission:create-users')->post(
+            '/users',
+            [UserController::class, 'store']
+        );
+
+        Route::middleware('permission:update-users')->put(
+            '/users/{user}',
+            [UserController::class, 'update']
+        );
+
     });
