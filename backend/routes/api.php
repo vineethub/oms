@@ -77,4 +77,23 @@ Route::middleware(['auth:sanctum', 'organization'])
             '/orders',
             [OrderController::class, 'store']
         );
+        Route::middleware('permission:view-orders')->get(
+            '/orders',
+            [OrderController::class, 'index']
+        );
+
+        Route::middleware('permission:view-orders')->get(
+            '/orders/{order}',
+            [OrderController::class, 'show']
+        );
+
+        Route::middleware('permission:update-orders')->put(
+            '/orders/{order}',
+            [OrderController::class, 'update']
+        );
+
+        Route::middleware('permission:update-order-status')->patch(
+            '/orders/{order}/status',
+            [OrderController::class, 'updateStatus']
+        );
     });
