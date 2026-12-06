@@ -35,6 +35,21 @@ class DashboardController extends Controller
         $totalRevenue = Order::where('status', 'completed')
             ->sum('total');
 
+            // Recent orders
+            $recentOrders = Order::with('customer:id,name')
+            ->latest('created_at')
+            ->limit(5)
+            ->get()
+            ->map(function ($order) {
+                return [
+                    'number' => $order->order_number,
+                    'customer' => $order->customer?->name ?? 'Unknown Customer',
+                    'date' => $order->order_date?->format('d M Y'),
+                    'amount' => (float) $order->total,
+                    'status' => ucfirst($order->status),
+                ];
+            });
+
         return response()->json([
             'success' => true,
             'message' => 'Dashboard statistics retrieved successfully.',
@@ -59,6 +74,7 @@ class DashboardController extends Controller
                 'revenue' => [
                     'total' => (float) $totalRevenue,
                 ],
+                'recent_orders' => $recentOrders,
             ],
         ]);
     }

@@ -14,7 +14,7 @@ use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\AuthController;
 
 Route::get('/user', function (Request $request) {
-    return $request->user();
+    return $request->user()->load('roles');
 
 })->middleware('auth:sanctum');
 
@@ -23,7 +23,7 @@ Route::get('/user', function (Request $request) {
 
  Route::post('/logout', [AuthController::class, 'logout'])
      ->middleware('auth:sanctum');
-     
+
 // Organization-specific routes
 Route::middleware(['auth:sanctum', 'organization'])
     ->prefix('organization')
