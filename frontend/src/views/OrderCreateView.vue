@@ -18,6 +18,7 @@ const customerId = ref('')
 const orderDate = ref(new Date().toLocaleDateString('en-CA'))
 const priority = ref('normal')
 const discount = ref(0)
+const initialNote = ref('')
 
 const items = ref([
   { product_id: '', quantity: 1 },
@@ -163,12 +164,21 @@ async function createOrder() {
     }
 
     const response = await api.post('/organization/orders', payload)
+    
+    if (initialNote.value.trim()) {
+        await api.post(
+            `/organization/orders/${response.data.data.id}/notes`,
+            {
+            note: initialNote.value.trim(),
+            }
+        )
+      }
 
     successMessage.value =
       response.data.message || 'Order created successfully.'
 
     setTimeout(() => {
-      router.push('/dashboard')
+        router.push(`/orders`)
     }, 1000)
   } catch (error) {
     const errors = error.response?.data?.errors
@@ -425,6 +435,20 @@ onMounted(loadFormData)
           </div>
         </div>
       </section>
+
+      <div class="mt-5">
+        <label class="mb-2 block text-sm font-medium text-gray-700">
+            Order Note (Optional)
+        </label>
+
+        <textarea
+            v-model="initialNote"
+            rows="3"
+            maxlength="5000"
+            placeholder="Add any initial instructions or notes for this order..."
+            class="w-full rounded-lg border border-gray-300 px-3 py-2.5"
+        ></textarea>
+        </div>
 
       <!-- Actions -->
       <div class="flex justify-end gap-3">
