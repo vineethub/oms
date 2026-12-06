@@ -47,6 +47,7 @@ class OmsDemoSeeder extends Seeder
                 $this->createUsers($organization);
                 $this->createCustomersAndProducts($organization);
                 $this->createOrders($organization);
+                $this->createPlatformAdmin();
             }
         });
     }
@@ -358,6 +359,25 @@ class OmsDemoSeeder extends Seeder
                 'note' => fake()->randomElement($notes),
             ]);
         }
+    }
+
+    private function createPlatformAdmin(): void
+    {
+        $user = User::firstOrNew([
+            'email' => 'platform@oms.test',
+        ]);
+
+        $user->forceFill([
+            'name' => 'Platform Admin',
+            'email' => 'platform@oms.test',
+            'password' => 'Password@123',
+            'organization_id' => null,
+            'is_active' => true,
+            'is_platform_admin' => true,
+            'email_verified_at' => now(),
+        ]);
+
+        $user->save();
     }
 
     
