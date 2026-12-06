@@ -19,9 +19,9 @@ The implemented backend supports:
 
 The system uses a shared database with organization-based data isolation.
 
-The current repository contains the Laravel backend and project documentation. A Vue 3 frontend is planned but is not currently included in the repository.
+The repository includes both the **Laravel 13 REST API backend** (with Services, FormRequests, API Resources, Policies, Events, Queued Listeners, and Notifications) and the **Vue 3 + Pinia + Tailwind CSS frontend** (with reusable UI components, a 5-step async order wizard, dashboard visualizations, and Vitest tests).
 
-The primary objective is to deliver a reliable, secure, maintainable, and well-tested backend.
+The primary objective is to deliver a reliable, secure, maintainable, and well-tested full-stack application.
 
 ---
 
@@ -40,18 +40,16 @@ The primary objective is to deliver a reliable, secure, maintainable, and well-t
 | PHPUnit / Laravel testing | Automated backend tests |
 | Postman | API testing |
 
-### Planned frontend
+### Implemented frontend
 
 | Technology | Purpose |
 |---|---|
-| Vue 3 | Frontend application |
-| Composition API | Vue component logic |
-| Tailwind CSS | UI styling |
-| Pinia | Frontend state management |
-| Vue Router | Frontend navigation |
-| Axios | HTTP requests |
-
-The frontend stack describes the planned client application, not an implemented frontend in the current repository.
+| Vue 3 | Frontend application (Composition API) |
+| Tailwind CSS | UI styling and responsive design |
+| Pinia | Frontend authentication & state management |
+| Vue Router | Role-guarded SPA navigation |
+| Axios | HTTP requests with Sanctum token interceptor |
+| Vitest & Vue Test Utils | Automated frontend component and view tests |
 
 ---
 

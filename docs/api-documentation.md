@@ -23,13 +23,23 @@ Protected endpoints use Laravel Sanctum authentication.
 - Platform endpoints require an active Platform Super Admin.
 - Users can access only data belonging to their organization.
 
-The API currently exposes:
+The API exposes:
 
 | Method | Endpoint | Description |
 |---|---|---|
-| GET | `/api/user` | Retrieve the authenticated user |
+| POST | `/api/login` | Authenticate user and issue Sanctum token (rate-limited) |
+| POST | `/api/logout` | Revoke current access token |
+| GET | `/api/user` | Retrieve the authenticated user with roles |
 
-Login and logout endpoints are not registered in the current API routes.
+See [`oms-postman-collection.json`](oms-postman-collection.json) for an importable Postman v2.1 collection covering all endpoints below.
+
+### Notifications
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/organization/notifications` | List notifications (`?filter=all\|unread\|read`) and `unread_count` |
+| PATCH | `/api/organization/notifications/{id}/read` | Mark a single notification as read |
+| PATCH | `/api/organization/notifications/read-all` | Mark all unread notifications as read |
 
 ### User roles
 
