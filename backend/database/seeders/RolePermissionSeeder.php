@@ -35,6 +35,7 @@ class RolePermissionSeeder extends Seeder
             'update-users',
             'delete-users',
             'view-reports',
+            'view-audit-logs',
         ];
 
         foreach ($permissions as $permission) {

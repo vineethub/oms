@@ -15,7 +15,6 @@ use App\Http\Controllers\Api\AuthController;
 
 Route::get('/user', function (Request $request) {
     return $request->user()->load('roles');
-
 })->middleware('auth:sanctum');
 
  // Authentication APIs
@@ -112,6 +111,11 @@ Route::middleware(['auth:sanctum', 'organization'])
         Route::middleware('permission:assign-orders')->patch(
             '/orders/{order}/assign',
             [OrderController::class, 'assign']
+        );
+
+        Route::middleware('permission:view-audit-logs')->get(
+            '/audit-logs',
+            [ActivityLogController::class, 'index']
         );
 
         Route::middleware('permission:view-orders')->get(
