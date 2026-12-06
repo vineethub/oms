@@ -1,6 +1,6 @@
 
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 
@@ -8,6 +8,12 @@ const router = useRouter()
 const authStore = useAuthStore()
 
 const isSidebarOpen = ref(true)
+
+const isAdmin = computed(() =>
+  authStore.user?.roles?.some(role =>
+    (typeof role === 'string' ? role : role.name) === 'Admin'
+  )
+)
 
 const menuItems = [
   { label: 'Dashboard', path: '/dashboard' },
@@ -17,6 +23,7 @@ const menuItems = [
   { label: 'Inventory', path: '/inventory' },
   { label: 'Users', path: '/users' },
   { label: 'Reports', path: '/reports' },
+  { label: 'Audit Logs', path: '/audit-logs', adminOnly: true },
 ]
 
 async function handleLogout() {
