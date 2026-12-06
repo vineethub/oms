@@ -2,23 +2,25 @@
 
 ## 1. Overview
 
-This document defines the order lifecycle, allowed status transitions, inventory handling, assignment rules, and order activity tracking.
+This document describes the implemented order lifecycle, allowed status transitions, inventory handling, assignment rules, concurrency protection, and activity tracking.
 
-The objective is to ensure that every order follows a controlled workflow and that invalid status changes or inconsistent inventory updates are prevented.
+It reflects the current Laravel backend implementation. Features that are not implemented are identified separately as future enhancements.
 
 ## 2. Order Statuses
 
-The application will support the following statuses:
+The application supports seven order statuses:
 
 | Status | Description |
 |---|---|
-| Draft | Order has been created but is not yet submitted |
+| Draft | Order is created but not yet submitted |
 | Pending | Order is awaiting confirmation |
-| Confirmed | Order has been approved and stock has been reserved by deduction |
-| Processing | Order is being prepared |
+| Confirmed | Order is approved and inventory has been deducted |
+| Processing | Order preparation has started |
 | Ready | Order is ready for delivery or collection |
-| Completed | Order has been successfully completed |
+| Completed | Order has been completed |
 | Cancelled | Order has been cancelled |
+
+New orders are created with the `pending` status.
 
 ## 3. Standard Order Lifecycle
 
@@ -41,11 +43,13 @@ The application will support the following statuses:
          Completed
 ```
 
-Cancellation is a separate path and is subject to business rules.
+Cancellation is allowed from Draft, Pending, and Confirmed.
+
+Completed and Cancelled are terminal statuses.
 
 ## 4. Allowed Status Transitions
 
-The following transitions will be allowed:
+The backend enforces the following transitions:
 
 | Current Status | New Status | Allowed |
 |---|---|---|
@@ -58,247 +62,318 @@ The following transitions will be allowed:
 | Processing | Ready | Yes |
 | Ready | Completed | Yes |
 
-All other transitions will be rejected unless explicitly added to the business rules.
+All other transitions are rejected.
 
-### Invalid Transitions
+### Role-based status permissions
 
-Examples of invalid transitions:
+- Admin and Manager can perform allowed status transitions.
+- Staff can only move orders assigned to them from Confirmed to Processing or from Processing to Ready.
+- Staff cannot confirm, cancel, or complete orders.
+- Completed and Cancelled orders cannot be reopened through the normal workflow.
 
-- Completed → Draft
-- Completed → Processing
-- Cancelled → Processing
-- Cancelled → Confirmed
-- Ready → Pending
-- Processing → Confirmed
-
-Once an order is Completed or Cancelled, it is considered terminal and cannot be reopened through the normal workflow.
+The backend validates both the requested transition and the user's permissions.
 
 ## 5. Order Creation Process
 
-When a user creates an order, the following process will execute:
+The implemented order creation flow is:
 
 ```text
 User submits order
        |
        v
-Validate request
+Validate request data
        |
        v
-Validate customer
+Validate customer belongs to organization
        |
        v
 Validate products and quantities
        |
        v
-Start database transaction
+Begin database transaction
+       |
+       v
+Lock relevant product rows
        |
        v
 Create order
        |
        v
-Create order items
+Create order items with product snapshots
        |
        v
-Calculate totals on backend
+Calculate subtotal, discount, tax and total
        |
        v
 Set initial status to Pending
        |
        v
-Record activity and status history
+Generate order number
+       |
+       v
+Record activity log
        |
        v
 Commit transaction
 ```
 
-The backend will calculate all important financial values.
+### Order number
 
-The frontend must not be trusted to provide the final order total.
+The order number is generated after the order is created using its database ID.
+
+Example:
+
+`ORD-000001`
+
+Order numbers are unique within an organization.
+
+### Financial calculations
+
+The backend calculates order totals. It does not trust a total supplied by the frontend.
+
+The current calculation is:
+
+```text
+Subtotal = Sum of (Quantity × Unit Price)
+
+Taxable Amount = Subtotal - Discount
+
+Tax = Taxable Amount × Tax Rate / 100
+
+Total = Taxable Amount + Tax
+```
+
+The default tax rate for new orders is 10%.
+
+The order item stores product name, SKU, unit price, quantity, and line total as snapshots. This preserves the details used when the order was created.
 
 ## 6. Inventory Management Workflow
 
-### Stock Deduction
+Inventory is deducted when an order moves from Pending to Confirmed.
 
-For this project, inventory will be deducted when an order moves from Pending to Confirmed.
-
-Example:
-
-Initial product stock: 100
-
-Order quantity: 5
-
-After confirmation:
-
-- Available stock: 95
-- Inventory transaction: stock_out
-- Transaction quantity: 5
-
-### Stock Restoration
-
-If a Confirmed order is cancelled, the deducted quantity must be restored.
+### Stock deduction
 
 Example:
 
-Available stock after confirmation: 95
+- Initial product stock: 100
+- Order quantity: 5
+- Stock after confirmation: 95
 
-Order cancellation:
+The backend:
 
-- Available stock: 100
-- Inventory transaction: stock_in
-- Transaction quantity: 5
+1. Starts a database transaction.
+2. Locks the relevant product rows.
+3. Checks that the product is active.
+4. Checks available stock.
+5. Deducts the ordered quantity.
+6. Creates an inventory transaction.
+7. Updates the order status.
+8. Records the order activity.
+9. Commits the transaction.
 
-### Inventory Rules
+The inventory transaction uses the `subtraction` type and records the previous and new stock quantities.
+
+If stock is insufficient, confirmation is rejected and the transaction is rolled back.
+
+### Stock restoration
+
+If an order is cancelled after confirmation, the deducted stock is restored.
+
+Example:
+
+- Stock after confirmation: 95
+- Quantity restored: 5
+- Stock after cancellation: 100
+
+The backend restores stock only when the order has a `stock_deducted_at` timestamp.
+
+The inventory transaction uses the `addition` type and records the previous and new stock quantities.
+
+### Inventory rules
 
 1. Stock cannot become negative.
-2. Stock deduction happens only once per order confirmation.
-3. Stock restoration happens only if stock was previously deducted.
-4. Every stock movement must be recorded.
-5. Inventory updates and transaction records must happen within the same database transaction.
-6. A failed inventory operation must roll back the related status change.
+2. Stock is deducted when an order is confirmed.
+3. Stock is restored only if it was previously deducted.
+4. Every stock movement creates an inventory transaction.
+5. Inventory updates and their transaction records are performed within a database transaction.
+6. A failed inventory operation rolls back the related order status change.
+7. Cancellation cannot restore stock more than once through the normal workflow.
 
-### Concurrency Protection
+## 7. Concurrency Protection
 
-When two users attempt to confirm orders containing the same product simultaneously:
+The implementation uses database transactions, row-level locking, and optimistic concurrency checks.
 
-1. Start a database transaction.
+### Product stock protection
+
+When multiple users attempt to confirm orders containing the same product:
+
+1. Begin a database transaction.
 2. Lock the relevant product rows using `lockForUpdate()`.
-3. Check the latest available stock.
-4. Deduct stock if sufficient.
-5. Record inventory transactions.
-6. Update the order status.
-7. Commit the transaction.
+3. Read the latest stock quantity.
+4. Validate stock availability.
+5. Deduct stock if sufficient.
+6. Create inventory transaction records.
+7. Update the order status.
+8. Commit the transaction.
 
-If sufficient stock is unavailable, reject the confirmation and roll back the transaction.
+This prevents concurrent confirmations from relying on the same outdated stock quantity.
 
-## 7. Cancellation Rules
+### Order version protection
 
-The following cancellation policy will be implemented:
+Orders have a `version` field.
+
+Update, status-change, and assignment requests must provide the expected version.
+
+The backend checks the supplied version against the current order version while processing the operation.
+
+- If the versions match, the operation can continue.
+- If the versions do not match, the backend returns HTTP `409 Conflict`.
+- Successful operations increment the order version.
+
+This helps prevent one user from silently overwriting another user's recent changes.
+
+## 8. Cancellation Rules
+
+The implemented cancellation policy is:
 
 | Current Status | Cancellation |
 |---|---|
 | Draft | Allowed |
 | Pending | Allowed |
-| Confirmed | Allowed; restore stock |
-| Processing | Not allowed through normal workflow |
-| Ready | Not allowed through normal workflow |
+| Confirmed | Allowed; restore deducted stock |
+| Processing | Not allowed |
+| Ready | Not allowed |
 | Completed | Not allowed |
 | Cancelled | Already cancelled |
 
-**Reason:** Once an order enters Processing, work may already have started. Cancelling it requires a separate operational decision. This assessment implementation will keep the normal cancellation flow simple and predictable.
+Orders in Processing or Ready cannot be cancelled through the normal workflow.
 
-If the business later requires manager-approved cancellation after Processing, that can be introduced as a separate workflow.
+A future enhancement could introduce a separate manager-approved cancellation process for these statuses.
 
-## 8. Order Assignment
+## 9. Order Assignment
 
-An order can be assigned to an employee.
+Orders can be assigned to employees.
 
-Assignment process:
+Only Admin and Manager users can assign orders.
 
-1. An authorized user selects an employee.
-2. Backend validates that the employee exists and is active.
-3. The order's `assigned_to` field is updated.
-4. An activity log is created.
-5. An assignment notification can be sent to the employee.
+The backend validates that:
 
-Assignment changes will be tracked in the audit log.
+- The employee exists.
+- The employee belongs to the same organization.
+- The employee account is active.
+- The employee is not a platform administrator.
+- The order is not Completed or Cancelled.
 
-## 9. Order Notes
+The backend then:
 
-Users with the appropriate permission can add notes to an order.
+1. Updates the order's `assigned_to` field.
+2. Increments the order version.
+3. Records the assignment activity.
 
-Each note will contain:
+Assignment changes are recorded in the activity log.
 
-- Order reference
-- User who added the note
-- Note content
-- Creation timestamp
+Automatic assignment notifications are not currently implemented.
 
-Notes will be stored separately in the `order_notes` table.
+## 10. Order Updates and Deletion
 
-Notes will not overwrite order details or status history.
+### Order updates
 
-## 10. Order Status History
+The backend allows changes to customer, order date, discount, and items only while an order is in Draft or Pending.
 
-Every successful status change must create a status history record.
+Priority can be updated unless the order is Completed or Cancelled.
 
-The record will contain:
+When order items are changed, the backend recalculates the order totals.
 
-- Order ID
-- Previous status
-- New status
-- User who changed the status
-- Timestamp
-- Optional remarks
+The update request must include the current order version.
 
-Example:
+### Order deletion
 
-| Time | User | Previous Status | New Status | Remarks |
-|---|---|---|---|---|
-| 10:00 AM | Admin | — | Pending | Order created |
-| 10:15 AM | Manager | Pending | Confirmed | Customer confirmed |
-| 10:30 AM | Staff | Confirmed | Processing | Preparation started |
-| 11:30 AM | Staff | Processing | Ready | Order prepared |
-| 12:00 PM | Manager | Ready | Completed | Order completed |
+Orders can be deleted through the normal endpoint only when their status is Draft or Cancelled.
 
-The order detail page will display this information as a timeline.
+Deletion uses soft deletes, preserving the database record rather than permanently removing it.
 
-## 11. Audit Logging
+Orders in other statuses cannot be deleted through this endpoint.
 
-Important order operations will be recorded in the activity log.
+## 11. Activity Logging
 
-Operations include:
+Important order operations are recorded in the `activity_logs` table.
 
-- Order created
-- Order updated
-- Order deleted, if deletion is supported
-- Order status changed
-- Order assigned
-- Order priority changed
-- Order cancelled
+The implemented logging covers operations such as:
 
-The audit log should record the responsible user, action, related record, previous values where appropriate, new values where appropriate, and timestamp.
+- Order creation
+- Order updates
+- Status changes
+- Order assignment
+- Order deletion
 
-Status history and audit logs serve different purposes:
+The activity log contains:
 
-- Status history tracks the lifecycle of an order.
-- Audit logs track broader changes and actions performed in the application.
+- Organization ID
+- User ID, when available
+- Related subject type and ID
+- Action
+- Description
+- JSON properties
+- Creation and update timestamps
+
+The activity log uses a polymorphic relationship, allowing it to record actions for different types of application records.
+
+Order activity can be retrieved through:
+
+`GET /api/organization/orders/{order}/activities`
+
+### Status history
+
+A separate `order_status_histories` table is not currently implemented.
+
+Status changes are recorded in the activity log rather than a dedicated status history table.
+
+A dedicated status history table and a timeline-specific API can be considered as future enhancements if more detailed lifecycle reporting is required.
 
 ## 12. Transaction Boundaries
 
-Critical operations will use database transactions.
+Critical order and inventory operations use database transactions.
 
-### Order Confirmation
+### Order confirmation
 
 ```text
 Begin transaction
        |
-Lock product rows
+Lock order and relevant product rows
        |
-Validate available stock
+Validate current order version
+       |
+Validate status transition
+       |
+Check product availability
        |
 Deduct inventory
        |
 Create inventory transactions
        |
-Update order status
+Update order status and stock_deducted_at
        |
-Create status history
+Increment order version
        |
-Create audit record
+Create activity log
        |
 Commit transaction
 ```
 
-If any critical step fails, the transaction must roll back.
+If a critical operation fails, the transaction is rolled back.
 
-### Order Cancellation
+### Order cancellation
 
 ```text
 Begin transaction
        |
-Lock relevant product rows
+Lock order and relevant product rows
        |
-Check whether stock was deducted
+Validate current order version
+       |
+Validate status transition
+       |
+Check stock_deducted_at
        |
 Restore inventory if required
        |
@@ -306,84 +381,116 @@ Create inventory transactions
        |
 Update order status
        |
-Create status history
+Clear stock deduction marker
        |
-Create audit record
+Increment order version
+       |
+Create activity log
        |
 Commit transaction
 ```
 
-The implementation must prevent duplicate stock restoration if cancellation is requested more than once.
+The implementation uses the stock deduction marker to determine whether stock needs to be restored.
 
-## 13. Backend Implementation Responsibilities
+## 13. Backend Implementation
 
-| Component | Responsibility |
-|---|---|
-| OrderController | Receive order-related HTTP requests |
-| OrderRequest | Validate incoming order data |
-| OrderService | Create and update orders |
-| OrderStatusService | Validate and process status transitions |
-| InventoryService | Deduct and restore stock |
-| OrderPolicy | Authorize order operations |
-| OrderStatusChanged | Represent a status change event |
-| Notification Listener / Job | Handle suitable notification work |
-| OrderResource | Format order API responses |
+The current implementation uses the following components:
 
-Business rules will remain in services rather than being placed directly inside controllers.
+| Component | Responsibility | Status |
+|---|---|---|
+| OrderController | Handles order creation, listing, updates, assignment, status changes, and deletion | Implemented |
+| Order model | Stores order data and relationships | Implemented |
+| OrderItem model | Stores order item snapshots | Implemented |
+| InventoryController | Handles manual inventory adjustments and transaction history | Implemented |
+| InventoryTransaction model | Records inventory movements | Implemented |
+| ActivityLog model | Records important application activities | Implemented |
+| OrganizationScope | Restricts tenant-owned order and product data | Implemented |
+| EnsureOrganization middleware | Validates organization access | Implemented |
+| Spatie permissions | Controls role-based access | Implemented |
+| OrderService | Dedicated order business service | Not currently implemented |
+| OrderStatusService | Dedicated status workflow service | Not currently implemented |
+| OrderPolicy | Dedicated Laravel policy for order authorization | Not currently implemented |
+| OrderResource | Dedicated API resource for order responses | Not currently implemented |
+| OrderStatusChanged event | Dedicated order status event | Not currently implemented |
+| Notification listener/job | Automatic assignment or status notifications | Not currently implemented |
 
-## 14. Testing Scenarios
+Business logic is currently handled in the controllers and supporting models/middleware. A dedicated service layer can be introduced in a future refactoring.
 
-The following scenarios must be covered by automated tests:
+## 14. Automated Testing
 
-### Order Creation
+The backend test suite covers order management and related business rules.
+
+Relevant scenarios include:
+
+### Order creation and updates
 - Create an order with valid customer and products.
-- Reject an order without products.
-- Reject invalid product IDs.
-- Reject zero or negative quantities.
+- Reject invalid customer or product references.
+- Reject invalid quantities.
 - Calculate totals on the backend.
+- Update permitted order fields.
+- Recalculate totals when order items change.
+- Reject updates when the order version is stale.
 
-### Status Management
+### Status management
 - Allow valid status transitions.
 - Reject invalid status transitions.
-- Prevent changes to completed orders.
-- Prevent changes to cancelled orders.
-- Record every successful status change.
+- Prevent changes to Completed orders.
+- Prevent changes to Cancelled orders.
+- Enforce role-based status restrictions.
+- Enforce assignment restrictions for Staff.
+- Increment order versions after successful changes.
 
 ### Inventory
-- Deduct stock on confirmation.
+- Deduct stock when an order is confirmed.
 - Reject confirmation when stock is insufficient.
 - Restore stock when a confirmed order is cancelled.
-- Do not restore stock when an unconfirmed order is cancelled.
-- Prevent duplicate stock restoration.
-- Handle concurrent stock updates safely.
+- Avoid restoring stock for an order whose stock was never deducted.
+- Record inventory transactions.
+- Protect stock updates using database transactions and row locking.
 
-### Assignment and Notes
-- Assign an order to an active employee.
-- Reject an invalid or inactive employee.
-- Record assignment changes.
-- Add notes to an order.
-- Preserve existing notes.
+### Assignment and activity
+- Assign an order to an eligible employee.
+- Reject invalid, inactive, or cross-organization employees.
+- Prevent assignment of terminal orders.
+- Record order creation, updates, assignment, status changes, and deletion in activity logs.
 
-### Audit
-- Record order creation.
-- Record order updates.
-- Record assignment changes.
-- Record cancellation.
-- Record status changes.
+The full backend test suite currently passes:
 
-## 15. Final Business Decisions
+`89 tests passed (318 assertions)`
 
-| Area | Decision |
+## 15. Future Enhancements
+
+The following features are not part of the current implementation:
+
+- Separate `order_notes` table and order notes API.
+- Dedicated `order_status_histories` table.
+- Status history timeline with remarks.
+- Automatic assignment notifications.
+- Notification events, listeners, and background jobs.
+- Dedicated order and status service classes.
+- Dedicated order policies and API resources.
+- Manager-approved cancellation after Processing or Ready.
+
+These features should be added only when required by the business workflow.
+
+## 16. Final Business Decisions
+
+| Area | Current Implementation |
 |---|---|
 | Initial status | Pending |
 | Stock deduction | On confirmation |
 | Stock restoration | On cancellation after confirmation |
 | Cancellation | Allowed through Confirmed |
-| Processing cancellation | Not allowed in normal workflow |
+| Processing cancellation | Not allowed |
 | Completed orders | Terminal status |
 | Cancelled orders | Terminal status |
-| Status history | Required for every status change |
-| Audit logging | Required for important operations |
-| Concurrency | Database transactions and row locking |
+| Inventory transaction types | Addition and subtraction |
+| Inventory audit | Inventory transactions |
+| Order activity tracking | Activity logs |
+| Dedicated status history | Not implemented |
+| Order notes | Not implemented |
+| Assignment notifications | Not implemented |
+| Concurrency | Transactions, row locking, and order version checks |
+| Order deletion | Soft delete for Draft and Cancelled orders |
 
-**Document status:** Initial workflow specification. The implementation and automated tests must follow these rules.
+**Document status:** Updated to reflect the current backend implementation. Future enhancements are listed separately and are not represented as existing functionality.
