@@ -3,15 +3,15 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Order;
 use App\Models\ActivityLog;
+use App\Models\Order;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 
 class ActivityLogController extends Controller
 {
-    
-
-    public function index(Request $request)
+    public function index(Request $request): JsonResponse
     {
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:255'],
@@ -27,7 +27,7 @@ class ActivityLogController extends Controller
             ->where('organization_id', $user->organization_id);
 
         if (!empty($filters['search'])) {
-            $search = $filters['search'];
+            $search = trim($filters['search']);
 
             $query->where(function ($q) use ($search) {
                 $q->where('action', 'like', "%{$search}%")
@@ -59,23 +59,12 @@ class ActivityLogController extends Controller
         ]);
     }
 
-    public function orderHistory(Request $request, Order $order)
+    public function orderHistory(Order $order): JsonResponse
     {
-        $user = $request->user();
-
-        // Staff can only view history of orders assigned to them.
-        $isStaffOnly = $user->hasRole('Staff')
-            && !$user->hasAnyRole(['Admin', 'Manager']);
-
-        if (
-            $isStaffOnly &&
-            (int) $order->assigned_to !== (int) $user->id
-        ) {
-            abort(404);
-        }
+        Gate::authorize('view', $order);
 
         $activities = ActivityLog::with('user:id,name')
-            ->where('organization_id', $user->organization_id)
+            ->where('organization_id', $order->organization_id)
             ->where('subject_type', Order::class)
             ->where('subject_id', $order->id)
             ->latest()
@@ -87,5 +76,4 @@ class ActivityLogController extends Controller
             'data' => $activities,
         ]);
     }
-
 }
