@@ -14,6 +14,7 @@ The application manages the full B2B/SaaS order lifecycle — from customer and 
 | Sanctum Authentication & Rate Limiting | Implemented |
 | Multi-Tenancy (Organization Isolation) | Implemented |
 | RBAC (`Admin`, `Manager`, `Staff`, Platform Admin) | Implemented |
+| Platform Admin Organization Management | Implemented |
 | Service Layer, Form Requests, Resources, Policies | Implemented |
 | Order Lifecycle, Status History & Optimistic Locking | Implemented |
 | Inventory Concurrency Locking (`lockForUpdate`) | Implemented |
@@ -121,42 +122,99 @@ DB_PASSWORD=your_mysql_password
 QUEUE_CONNECTION=database
 ```
 
-Run migrations and seed demo data (creates 2 organizations, Admin/Manager/Staff users, 100 customers/org, 50 products/org, 500+ orders/org, status histories, notes, and audit logs):
+Create the database in MySQL, then run migrations and seed demo data:
 
 ```bash
 php artisan migrate --seed
+```
+
+The seeders create:
+- Two demo organizations.
+- Admin, Manager and Staff users for each organization.
+- One Platform Admin account.
+- Customers, products and sample orders.
+- Order status histories, notes, inventory transactions and activity logs.
+
+Start the Laravel development server:
+
+```bash
 php artisan serve
 ```
 
-Start the queue worker (in a separate terminal) to process queued notification listeners:
+By default, the backend is available at `http://127.0.0.1:8000`.
+
+### 2. Queue Worker
+
+Start the queue worker in a separate terminal to process queued notification listeners:
 
 ```bash
+cd backend
 php artisan queue:work
 ```
 
-Demo login credentials (password for all seeded users: `Password@123`):
-- `admin@acme-technologies.test` (Admin)
-- `manager@acme-technologies.test` (Manager)
-- `staff@acme-technologies.test` (Staff)
+### 3. Frontend Setup
 
-### 2. Frontend Setup
+Open another terminal:
 
 ```bash
 cd frontend
 npm install
 ```
 
-Create `frontend/.env` if needed (defaults to `http://127.0.0.1:8000/api`):
+Create `frontend/.env` if needed. The default API URL is `http://127.0.0.1:8000/api`.
 
 ```env
 VITE_API_BASE_URL=http://127.0.0.1:8000/api
 ```
 
-Start the dev server:
+Start the frontend development server:
 
 ```bash
 npm run dev
 ```
+
+Open the frontend URL displayed by Vite, usually `http://localhost:5173`.
+
+---
+
+## Demo Accounts
+
+All seeded demo accounts use the following password:
+
+**Password:** `Password@123`
+
+### Platform Admin
+
+| Field | Value |
+|---|---|
+| Email | `platform@oms.test` |
+| Password | `Password@123` |
+| Role | Platform Admin |
+| Organization | None |
+| Access | Organization management |
+
+The Platform Admin is a platform-level account and is not associated with any individual organization.
+
+After logging in, the Platform Admin can:
+- View the organizations registered on the platform.
+- Create new organizations.
+- Update organization details.
+- Activate or deactivate organizations.
+
+### Organization Users
+
+| Organization | Role | Email |
+|---|---|---|
+| Acme Technologies | Admin | `admin@acme-technologies.test` |
+| Acme Technologies | Manager | `manager@acme-technologies.test` |
+| Acme Technologies | Staff | `staff@acme-technologies.test` |
+| Global Retail Solutions | Admin | `admin@global-retail.test` |
+| Global Retail Solutions | Manager | `manager@global-retail.test` |
+| Global Retail Solutions | Staff | `staff@global-retail.test` |
+
+**Password for all organization users:** `Password@123`
+
+Organization users can access only the data and operations permitted by their organization membership and assigned role.
 
 ---
 
@@ -185,23 +243,36 @@ Verified result: **5 test files / 8 tests passed**, Vite production bundle built
 
 ## API Documentation & Postman
 
-- Markdown Reference: [`docs/api-documentation.md`](docs/api-documentation.md)
-- Postman Collection (v2.1): [`docs/oms-postman-collection.json`](docs/oms-postman-collection.json)
+- Markdown API Reference: [docs/api-documentation.md](docs/api-documentation.md)
+- Postman Collection (v2.1): [docs/oms-postman-collection.json](docs/oms-postman-collection.json)
+
+Import the Postman collection into Postman and configure the required API base URL and authentication token before testing protected endpoints.
 
 ---
 
 ## Architecture & Trade-offs
 
-Detailed breakdowns are in [`docs/architecture.md`](docs/architecture.md), [`docs/database-design.md`](docs/database-design.md), [`docs/order-workflow.md`](docs/order-workflow.md), and [`docs/technical-notes.md`](docs/technical-notes.md).
+Detailed documentation:
 
-Key highlights:
-- **Thin Controllers + Service Layer:** `OrderController` delegates transactional workflows, pricing math, stock locking, status history, and event dispatch to `OrderService`, while `OrderPolicy` enforces object-level RBAC (e.g., `Staff` only accesses assigned orders).
-- **Concurrency & Data Integrity:** `DB::transaction` + `lockForUpdate()` prevents negative stock race conditions; `version` column implements optimistic locking (`409 Conflict` on stale updates).
-- **Scalability Mindset:** Composite MySQL indexes on tenant/status/date columns, backend pagination everywhere, and async server-side search in the order wizard (`OrderCreateView.vue`) instead of loading full tables into memory.
-- **Database Notifications + Queued Listeners:** Events (`OrderAssigned`, `OrderStatusChanged`, `LowStockDetected`) use `$afterCommit = true` queued listeners (`ShouldQueue`) so transactions never emit phantom notifications if rolled back.
+- [Architecture](docs/architecture.md)
+- [Database Design](docs/database-design.md)
+- [Order Workflow](docs/order-workflow.md)
+- [Technical Notes](docs/technical-notes.md)
+
+Key architectural decisions:
+
+- **Thin Controllers + Service Layer:** `OrderController` delegates transactional workflows, pricing calculations, stock locking, status history and event dispatch to `OrderService`. `OrderPolicy` enforces object-level authorization, including restricting Staff access to assigned orders.
+- **Multi-Tenancy:** Organization-level data isolation is enforced through organization context and scoped database queries. Platform Admin access is handled separately from organization-level access.
+- **Concurrency & Data Integrity:** `DB::transaction` and `lockForUpdate()` help prevent negative stock race conditions. The `version` column implements optimistic locking, returning `409 Conflict` for stale updates.
+- **Scalability:** Composite MySQL indexes, backend pagination and server-side search help avoid loading unnecessarily large datasets into the frontend.
+- **Database Notifications + Queued Listeners:** Events (`OrderAssigned`, `OrderStatusChanged`, `LowStockDetected`) use queued listeners with after-commit handling to avoid processing notifications for transactions that roll back.
 
 ---
 
 ## AI Usage Disclosure
 
-AI coding assistants (ChatGPT & Antigravity/Gemini) were used during development for architectural planning, refactoring controllers into Services/FormRequests/Policies/Resources, generating boilerplate tests and documentation, and identifying edge cases. All generated code was reviewed, refactored where needed (e.g., preserving paginator contracts while introducing `JsonResource` transformers, fixing deterministic ordering on `OrderStatusHistory` queries, and securing `Staff` order scoping), and verified by running the full PHPUnit and Vitest suites.
+AI coding assistants (ChatGPT and Antigravity/Gemini) were used during development for architectural planning, refactoring controllers into Services/Form Requests/Policies/Resources, generating boilerplate tests and documentation, and identifying edge cases.
+
+Generated code was reviewed and modified where needed. Examples include preserving paginator contracts while introducing `JsonResource` transformers, fixing deterministic ordering on `OrderStatusHistory` queries, and securing Staff order scoping.
+
+The final implementation was verified through backend PHPUnit tests, frontend Vitest tests and the frontend production build.
