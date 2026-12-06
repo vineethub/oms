@@ -127,6 +127,16 @@ Route::middleware(['auth:sanctum', 'organization'])
             '/orders/{order}', 
             [OrderController::class, 'destroy']);
 
+       Route::middleware('permission:view-orders')->get(
+            '/orders/{order}/notes',
+            [OrderController::class, 'notes']
+            );
+            
+        Route::middleware('permission:add-order-notes')->post(
+            '/orders/{order}/notes',
+            [OrderController::class, 'addNote']
+            );    
+
         // Dashboard API
         Route::middleware('permission:view-dashboard')->get(
             '/dashboard',

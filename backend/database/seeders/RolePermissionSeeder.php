@@ -30,6 +30,7 @@ class RolePermissionSeeder extends Seeder
             'delete-orders',
             'assign-orders',
             'update-order-status',
+            'add-order-notes',
             'view-users',
             'create-users',
             'update-users',
@@ -78,6 +79,7 @@ class RolePermissionSeeder extends Seeder
             'update-orders',
             'assign-orders',
             'update-order-status',
+            'add-order-notes',
             'view-users',
             'create-users',
             'update-users',
@@ -90,6 +92,7 @@ class RolePermissionSeeder extends Seeder
             'view-products',
             'view-orders',
             'update-order-status',
+            'add-order-notes',
         ]);
 
         app(PermissionRegistrar::class)->forgetCachedPermissions();

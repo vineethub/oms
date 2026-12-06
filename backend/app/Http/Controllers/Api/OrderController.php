@@ -13,6 +13,7 @@ use Illuminate\Validation\Rule;
 use App\Models\InventoryTransaction;
 use App\Services\ActivityLogService;
 use Illuminate\Http\JsonResponse;
+use App\Models\OrderNote;
 
 class OrderController extends Controller
 {
@@ -646,6 +647,77 @@ class OrderController extends Controller
             'success' => true,
             'message' => 'Order deleted successfully.',
         ]);
+    }
+
+    public function notes(Request $request, Order $order)
+{
+    $user = $request->user();
+
+    // Staff can only view notes for orders assigned to them.
+    $isStaffOnly = $user->hasRole('Staff')
+        && !$user->hasAnyRole(['Admin', 'Manager']);
+
+    if ($isStaffOnly && (int) $order->assigned_to !== (int) $user->id) {
+        abort(404);
+    }
+
+    $notes = OrderNote::with('user:id,name')
+        ->where('order_id', $order->id)
+        ->latest()
+        ->paginate(20);
+
+    return response()->json([
+        'success' => true,
+        'message' => 'Order notes retrieved successfully.',
+        'data' => $notes,
+    ]);
+}
+
+    public function addNote(
+        Request $request,
+        Order $order,
+        ActivityLogService $activityLogService
+    ) {
+        $user = $request->user();
+
+        // Staff can only add notes to orders assigned to them.
+        $isStaffOnly = $user->hasRole('Staff')
+            && !$user->hasAnyRole(['Admin', 'Manager']);
+
+        if ($isStaffOnly && (int) $order->assigned_to !== (int) $user->id) {
+            abort(404);
+        }
+
+        $validated = $request->validate([
+            'note' => ['required', 'string', 'min:1', 'max:5000'],
+        ]);
+
+        return DB::transaction(function () use (
+            $order,
+            $user,
+            $validated,
+            $activityLogService
+        ) {
+            $note = OrderNote::create([
+                'organization_id' => $order->organization_id,
+                'order_id' => $order->id,
+                'user_id' => $user->id,
+                'note' => trim($validated['note']),
+            ]);
+
+            $activityLogService->log(
+                $order,
+                'note_added',
+                $user->name . ' added a note to order ' . $order->order_number . '.',
+                ['note_id' => $note->id]
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Note added successfully.',
+                'data' => $note->load('user:id,name'),
+            ], 201);
+        });
     }
 
 
