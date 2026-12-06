@@ -11,6 +11,7 @@ use App\Models\Product;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OrderNote;
+use App\Models\OrderStatusHistory;
 use App\Models\ActivityLog;
 use App\Models\InventoryTransaction;
 
@@ -306,9 +307,27 @@ class OmsDemoSeeder extends Seeder
 
             }
 
+            OrderStatusHistory::create([
+                'organization_id' => $organization->id,
+                'order_id' => $order->id,
+                'user_id' => $creator->id,
+                'previous_status' => null,
+                'new_status' => 'draft',
+                'remarks' => 'Order created.',
+            ]);
+
             for ($step = 1; $step < count($history); $step++) {
                 $oldStatus = $history[$step - 1];
                 $newStatus = $history[$step];
+
+                OrderStatusHistory::create([
+                    'organization_id' => $organization->id,
+                    'order_id' => $order->id,
+                    'user_id' => $creator->id,
+                    'previous_status' => $oldStatus,
+                    'new_status' => $newStatus,
+                    'remarks' => "Transitioned from {$oldStatus} to {$newStatus}.",
+                ]);
 
                 ActivityLog::create([
                     'organization_id' => $organization->id,
