@@ -1,12 +1,32 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, watch, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import api from '../services/api'
+import { usePermissions } from '../composables/usePermissions'
+import BaseButton from '../components/ui/BaseButton.vue'
+import BaseInput from '../components/ui/BaseInput.vue'
+import BaseSelect from '../components/ui/BaseSelect.vue'
+import BaseModal from '../components/ui/BaseModal.vue'
+import ConfirmDialog from '../components/ui/ConfirmDialog.vue'
+import StatusBadge from '../components/ui/StatusBadge.vue'
+import PaginationBar from '../components/ui/PaginationBar.vue'
+import SkeletonLoader from '../components/ui/SkeletonLoader.vue'
+import EmptyState from '../components/ui/EmptyState.vue'
+import ErrorState from '../components/ui/ErrorState.vue'
+
+const router = useRouter()
+const { canManageCatalog } = usePermissions()
 
 const customers = ref([])
 const loading = ref(false)
 const saving = ref(false)
+const deleting = ref(false)
 const errorMessage = ref('')
 const successMessage = ref('')
+
+const search = ref('')
+const statusFilter = ref('')
+
 const showForm = ref(false)
 const editingCustomer = ref(null)
 const selectedCustomer = ref(null)
@@ -15,6 +35,8 @@ const customerToDelete = ref(null)
 const currentPage = ref(1)
 const lastPage = ref(1)
 const totalCustomers = ref(0)
+const from = ref(0)
+const to = ref(0)
 
 const emptyForm = () => ({
   name: '',
@@ -32,15 +54,20 @@ async function loadCustomers(page = currentPage.value) {
 
   try {
     const response = await api.get('/organization/customers', {
-      params: { page },
+      params: {
+        page,
+        search: search.value || undefined,
+        status: statusFilter.value || undefined,
+      },
     })
 
     const paginator = response.data.data
-
     customers.value = paginator.data ?? []
     currentPage.value = paginator.current_page
     lastPage.value = paginator.last_page
     totalCustomers.value = paginator.total
+    from.value = paginator.from ?? 0
+    to.value = paginator.to ?? 0
   } catch (error) {
     errorMessage.value =
       error.response?.data?.message || 'Unable to load customers.'
@@ -71,14 +98,12 @@ function openEditForm(customer) {
 
 async function saveCustomer() {
   errorMessage.value = ''
-
   if (!form.value.name.trim()) {
     errorMessage.value = 'Customer name is required.'
     return
   }
 
   saving.value = true
-
   try {
     const payload = {
       name: form.value.name.trim(),
@@ -89,10 +114,7 @@ async function saveCustomer() {
     }
 
     if (editingCustomer.value) {
-      await api.put(
-        `/organization/customers/${editingCustomer.value.id}`,
-        payload,
-      )
+      await api.put(`/organization/customers/${editingCustomer.value.id}`, payload)
       successMessage.value = 'Customer updated successfully.'
     } else {
       await api.post('/organization/customers', payload)
@@ -114,11 +136,8 @@ async function saveCustomer() {
 
 async function viewCustomer(customer) {
   errorMessage.value = ''
-
   try {
-    const response = await api.get(
-      `/organization/customers/${customer.id}`,
-    )
+    const response = await api.get(`/organization/customers/${customer.id}`)
     selectedCustomer.value = response.data.data
   } catch (error) {
     errorMessage.value =
@@ -128,40 +147,49 @@ async function viewCustomer(customer) {
 
 async function deleteCustomer() {
   if (!customerToDelete.value) return
-
+  deleting.value = true
   errorMessage.value = ''
 
   try {
-    await api.delete(
-      `/organization/customers/${customerToDelete.value.id}`,
-    )
-
+    await api.delete(`/organization/customers/${customerToDelete.value.id}`)
     successMessage.value = 'Customer deleted successfully.'
     customerToDelete.value = null
 
-    const page = customers.value.length === 1 && currentPage.value > 1
-      ? currentPage.value - 1
-      : currentPage.value
-
+    const page =
+      customers.value.length === 1 && currentPage.value > 1
+        ? currentPage.value - 1
+        : currentPage.value
     await loadCustomers(page)
   } catch (error) {
     errorMessage.value =
       error.response?.data?.message || 'Unable to delete customer.'
     customerToDelete.value = null
+  } finally {
+    deleting.value = false
   }
 }
 
-function changePage(page) {
-  if (page >= 1 && page <= lastPage.value) {
-    loadCustomers(page)
-  }
+function formatCurrency(value) {
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 2,
+  }).format(Number(value || 0))
 }
 
-function closeForm() {
-  showForm.value = false
-  editingCustomer.value = null
-  form.value = emptyForm()
-}
+let searchTimer
+watch(search, () => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    currentPage.value = 1
+    loadCustomers(1)
+  }, 350)
+})
+
+watch(statusFilter, () => {
+  currentPage.value = 1
+  loadCustomers(1)
+})
 
 onMounted(() => loadCustomers())
 </script>
@@ -170,68 +198,53 @@ onMounted(() => loadCustomers())
   <div class="space-y-6">
     <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
       <div>
-        <h1 class="text-2xl font-bold text-slate-800">Customers</h1>
+        <h1 class="text-2xl font-bold text-slate-900">Customers</h1>
         <p class="mt-1 text-sm text-slate-500">
-          Manage your organization's customers.
+          Search, manage, and inspect customer order history.
         </p>
       </div>
 
-      <button
-        @click="openCreateForm"
-        class="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
-      >
+      <BaseButton v-if="canManageCatalog" @click="openCreateForm">
         + Add Customer
-      </button>
-    </div>
-
-    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-      <div class="rounded-xl border border-slate-200 bg-white p-5">
-        <p class="text-sm text-slate-500">Total Customers</p>
-        <p class="mt-2 text-2xl font-bold text-slate-800">
-          {{ totalCustomers }}
-        </p>
-      </div>
-
-      <div class="rounded-xl border border-slate-200 bg-white p-5">
-        <p class="text-sm text-slate-500">Customers on This Page</p>
-        <p class="mt-2 text-2xl font-bold text-slate-800">
-          {{ customers.length }}
-        </p>
-      </div>
+      </BaseButton>
     </div>
 
     <div
       v-if="successMessage"
-      class="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-700"
+      class="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700"
     >
-      {{ successMessage }}
-      <button
-        @click="successMessage = ''"
-        class="ml-2 font-semibold"
+      <span>{{ successMessage }}</span>
+      <button type="button" class="font-semibold" @click="successMessage = ''">×</button>
+    </div>
+
+    <ErrorState v-if="errorMessage" :message="errorMessage" @retry="loadCustomers()" />
+
+    <!-- Search & Filter -->
+    <div class="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row">
+      <input
+        v-model="search"
+        type="text"
+        placeholder="Search by customer name, email, or phone..."
+        class="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
+      />
+      <select
+        v-model="statusFilter"
+        class="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm sm:w-44"
       >
-        ×
-      </button>
+        <option value="">All Statuses</option>
+        <option value="active">Active</option>
+        <option value="inactive">Inactive</option>
+      </select>
     </div>
 
-    <div
-      v-if="errorMessage"
-      class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"
-    >
-      {{ errorMessage }}
-    </div>
+    <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+      <SkeletonLoader v-if="loading" :rows="6" />
 
-    <div class="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <div class="border-b border-slate-200 px-5 py-4">
-        <h2 class="font-semibold text-slate-800">Customer List</h2>
-      </div>
-
-      <div v-if="loading" class="p-10 text-center text-sm text-slate-500">
-        Loading customers...
-      </div>
-
-      <div v-else-if="customers.length === 0" class="p-10 text-center text-sm text-slate-500">
-        No customers found.
-      </div>
+      <EmptyState
+        v-else-if="customers.length === 0"
+        title="No customers found."
+        description="Try adjusting your search or add a new customer."
+      />
 
       <div v-else class="overflow-x-auto">
         <table class="w-full text-left text-sm">
@@ -246,47 +259,35 @@ onMounted(() => loadCustomers())
           </thead>
 
           <tbody class="divide-y divide-slate-100">
-            <tr
-              v-for="customer in customers"
-              :key="customer.id"
-              class="hover:bg-slate-50"
-            >
-              <td class="px-5 py-4 font-medium text-slate-800">
-                {{ customer.name }}
-              </td>
-              <td class="px-5 py-4 text-slate-600">
-                {{ customer.email || '—' }}
-              </td>
-              <td class="px-5 py-4 text-slate-600">
-                {{ customer.phone || '—' }}
-              </td>
+            <tr v-for="customer in customers" :key="customer.id" class="hover:bg-slate-50">
+              <td class="px-5 py-4 font-medium text-slate-800">{{ customer.name }}</td>
+              <td class="px-5 py-4 text-slate-600">{{ customer.email || '—' }}</td>
+              <td class="px-5 py-4 text-slate-600">{{ customer.phone || '—' }}</td>
               <td class="px-5 py-4">
-                <span
-                  :class="customer.status === 'active'
-                    ? 'bg-green-100 text-green-700'
-                    : 'bg-slate-100 text-slate-600'"
-                  class="rounded-full px-2.5 py-1 text-xs font-medium"
-                >
-                  {{ customer.status || 'active' }}
-                </span>
+                <StatusBadge :value="customer.status || 'active'" />
               </td>
-              <td class="px-5 py-4">
+              <td class="px-5 py-4 text-right">
                 <div class="flex justify-end gap-3">
                   <button
-                    @click="viewCustomer(customer)"
+                    type="button"
                     class="font-medium text-blue-600 hover:text-blue-800"
+                    @click="viewCustomer(customer)"
                   >
                     View
                   </button>
                   <button
-                    @click="openEditForm(customer)"
+                    v-if="canManageCatalog"
+                    type="button"
                     class="font-medium text-indigo-600 hover:text-indigo-800"
+                    @click="openEditForm(customer)"
                   >
                     Edit
                   </button>
                   <button
-                    @click="customerToDelete = customer"
+                    v-if="canManageCatalog"
+                    type="button"
                     class="font-medium text-red-600 hover:text-red-800"
+                    @click="customerToDelete = customer"
                   >
                     Delete
                   </button>
@@ -297,210 +298,129 @@ onMounted(() => loadCustomers())
         </table>
       </div>
 
-      <div
-        v-if="!loading && totalCustomers > 0"
-        class="flex items-center justify-between border-t border-slate-200 px-5 py-4"
-      >
-        <p class="text-sm text-slate-500">
-          Page {{ currentPage }} of {{ lastPage }} · {{ totalCustomers }} customers
-        </p>
-
-        <div class="flex gap-2">
-          <button
-            @click="changePage(currentPage - 1)"
-            :disabled="currentPage === 1"
-            class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Previous
-          </button>
-          <button
-            @click="changePage(currentPage + 1)"
-            :disabled="currentPage === lastPage"
-            class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Next
-          </button>
-        </div>
-      </div>
+      <PaginationBar
+        v-if="!loading"
+        :from="from"
+        :to="to"
+        :total="totalCustomers"
+        :current-page="currentPage"
+        :last-page="lastPage"
+        item-label="customers"
+        @change="loadCustomers"
+      />
     </div>
 
-    <!-- Create / Edit Form -->
-    <div
-      v-if="showForm"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+    <!-- Create / Edit Modal -->
+    <BaseModal
+      :open="showForm"
+      :title="editingCustomer ? 'Edit Customer' : 'Add Customer'"
+      @close="showForm = false"
     >
-      <div class="w-full max-w-xl rounded-xl bg-white p-6 shadow-xl">
-        <div class="mb-5 flex items-center justify-between">
-          <h2 class="text-lg font-bold text-slate-800">
-            {{ editingCustomer ? 'Edit Customer' : 'Add Customer' }}
-          </h2>
-          <button @click="closeForm" class="text-xl text-slate-400 hover:text-slate-700">
-            ×
-          </button>
+      <form id="customer-form" class="space-y-4" @submit.prevent="saveCustomer">
+        <BaseInput v-model="form.name" label="Name" required placeholder="Customer full name" />
+        <BaseInput v-model="form.email" label="Email" type="email" placeholder="customer@example.com" />
+        <BaseInput v-model="form.phone" label="Phone" placeholder="Phone number" />
+        <div>
+          <label class="mb-1.5 block text-sm font-medium text-slate-700">Address</label>
+          <textarea
+            v-model="form.address"
+            rows="2"
+            class="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm"
+            placeholder="Billing / shipping address"
+          />
+        </div>
+        <BaseSelect
+          v-model="form.status"
+          label="Status"
+          :options="[
+            { value: 'active', label: 'Active' },
+            { value: 'inactive', label: 'Inactive' },
+          ]"
+        />
+      </form>
+      <template #footer>
+        <BaseButton variant="secondary" @click="showForm = false">Cancel</BaseButton>
+        <BaseButton type="submit" form="customer-form" :loading="saving">
+          {{ editingCustomer ? 'Update Customer' : 'Create Customer' }}
+        </BaseButton>
+      </template>
+    </BaseModal>
+
+    <!-- Customer Detail Modal with Order Summary -->
+    <BaseModal
+      :open="!!selectedCustomer"
+      :title="selectedCustomer?.name || 'Customer Details'"
+      max-width="max-w-2xl"
+      @close="selectedCustomer = null"
+    >
+      <div v-if="selectedCustomer" class="space-y-5">
+        <div class="grid grid-cols-1 gap-3 rounded-lg bg-slate-50 p-4 text-sm sm:grid-cols-2">
+          <div>
+            <p class="text-xs text-slate-500">Email</p>
+            <p class="font-medium text-slate-900">{{ selectedCustomer.email || '—' }}</p>
+          </div>
+          <div>
+            <p class="text-xs text-slate-500">Phone</p>
+            <p class="font-medium text-slate-900">{{ selectedCustomer.phone || '—' }}</p>
+          </div>
+          <div class="sm:col-span-2">
+            <p class="text-xs text-slate-500">Address</p>
+            <p class="font-medium text-slate-900">{{ selectedCustomer.address || '—' }}</p>
+          </div>
         </div>
 
-        <form @submit.prevent="saveCustomer" class="space-y-4">
-          <div>
-            <label class="mb-1 block text-sm font-medium text-slate-700">
-              Name *
-            </label>
-            <input
-              v-model="form.name"
-              required
-              maxlength="255"
-              class="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-blue-500"
-              placeholder="Customer name"
-            />
+        <div v-if="selectedCustomer.order_summary" class="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div class="rounded-lg border border-slate-200 p-3">
+            <p class="text-xs text-slate-500">Total</p>
+            <p class="mt-1 text-lg font-bold text-slate-900">{{ selectedCustomer.order_summary.total_orders }}</p>
           </div>
-
-          <div class="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label class="mb-1 block text-sm font-medium text-slate-700">
-                Email
-              </label>
-              <input
-                v-model="form.email"
-                type="email"
-                class="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-blue-500"
-                placeholder="customer@example.com"
-              />
-            </div>
-
-            <div>
-              <label class="mb-1 block text-sm font-medium text-slate-700">
-                Phone
-              </label>
-              <input
-                v-model="form.phone"
-                maxlength="20"
-                class="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-blue-500"
-                placeholder="Phone number"
-              />
-            </div>
+          <div class="rounded-lg border border-slate-200 p-3">
+            <p class="text-xs text-slate-500">Pending</p>
+            <p class="mt-1 text-lg font-bold text-amber-600">{{ selectedCustomer.order_summary.pending_orders }}</p>
           </div>
-
-          <div>
-            <label class="mb-1 block text-sm font-medium text-slate-700">
-              Address
-            </label>
-            <textarea
-              v-model="form.address"
-              rows="3"
-              class="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-blue-500"
-              placeholder="Customer address"
-            ></textarea>
+          <div class="rounded-lg border border-slate-200 p-3">
+            <p class="text-xs text-slate-500">Completed</p>
+            <p class="mt-1 text-lg font-bold text-emerald-600">{{ selectedCustomer.order_summary.completed_orders }}</p>
           </div>
-
-          <div>
-            <label class="mb-1 block text-sm font-medium text-slate-700">
-              Status
-            </label>
-            <select
-              v-model="form.status"
-              class="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-blue-500"
-            >
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-            </select>
+          <div class="rounded-lg border border-slate-200 p-3">
+            <p class="text-xs text-slate-500">Cancelled</p>
+            <p class="mt-1 text-lg font-bold text-red-600">{{ selectedCustomer.order_summary.cancelled_orders }}</p>
           </div>
+          <div class="col-span-2 rounded-lg border border-slate-200 p-3 sm:col-span-1">
+            <p class="text-xs text-slate-500">Order Value</p>
+            <p class="mt-1 text-sm font-bold text-blue-700">
+              {{ formatCurrency(selectedCustomer.order_summary.total_order_value) }}
+            </p>
+          </div>
+        </div>
 
-          <div class="flex justify-end gap-3 pt-3">
+        <div v-if="selectedCustomer.recent_orders?.length">
+          <h4 class="mb-2 text-sm font-semibold text-slate-800">Recent Orders</h4>
+          <div class="divide-y divide-slate-100 rounded-lg border border-slate-200">
             <button
+              v-for="order in selectedCustomer.recent_orders"
+              :key="order.id"
               type="button"
-              @click="closeForm"
-              class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+              class="flex w-full items-center justify-between px-4 py-2.5 text-left text-sm hover:bg-slate-50"
+              @click="router.push(`/orders/${order.id}`)"
             >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              :disabled="saving"
-              class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-            >
-              {{ saving ? 'Saving...' : editingCustomer ? 'Update Customer' : 'Create Customer' }}
+              <span class="font-semibold text-blue-700">{{ order.order_number }}</span>
+              <span class="text-slate-600">{{ formatCurrency(order.total) }}</span>
+              <StatusBadge :value="order.status" />
             </button>
           </div>
-        </form>
-      </div>
-    </div>
-
-    <!-- Customer Details -->
-    <div
-      v-if="selectedCustomer"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-    >
-      <div class="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl">
-        <div class="mb-5 flex items-center justify-between">
-          <h2 class="text-lg font-bold text-slate-800">Customer Details</h2>
-          <button
-            @click="selectedCustomer = null"
-            class="text-xl text-slate-400 hover:text-slate-700"
-          >
-            ×
-          </button>
-        </div>
-
-        <dl class="space-y-4 text-sm">
-          <div>
-            <dt class="text-slate-500">Name</dt>
-            <dd class="mt-1 font-medium text-slate-800">{{ selectedCustomer.name }}</dd>
-          </div>
-          <div>
-            <dt class="text-slate-500">Email</dt>
-            <dd class="mt-1 text-slate-800">{{ selectedCustomer.email || '—' }}</dd>
-          </div>
-          <div>
-            <dt class="text-slate-500">Phone</dt>
-            <dd class="mt-1 text-slate-800">{{ selectedCustomer.phone || '—' }}</dd>
-          </div>
-          <div>
-            <dt class="text-slate-500">Address</dt>
-            <dd class="mt-1 text-slate-800">{{ selectedCustomer.address || '—' }}</dd>
-          </div>
-          <div>
-            <dt class="text-slate-500">Status</dt>
-            <dd class="mt-1 font-medium text-slate-800">{{ selectedCustomer.status }}</dd>
-          </div>
-        </dl>
-
-        <div class="mt-6 flex justify-end">
-          <button
-            @click="selectedCustomer = null"
-            class="rounded-lg bg-slate-800 px-4 py-2 text-sm font-medium text-white"
-          >
-            Close
-          </button>
         </div>
       </div>
-    </div>
+    </BaseModal>
 
-    <!-- Delete Confirmation -->
-    <div
-      v-if="customerToDelete"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-    >
-      <div class="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
-        <h2 class="text-lg font-bold text-slate-800">Delete Customer?</h2>
-        <p class="mt-2 text-sm text-slate-600">
-          Are you sure you want to delete
-          <strong>{{ customerToDelete.name }}</strong>?
-        </p>
-
-        <div class="mt-6 flex justify-end gap-3">
-          <button
-            @click="customerToDelete = null"
-            class="rounded-lg border border-slate-300 px-4 py-2 text-sm"
-          >
-            Cancel
-          </button>
-          <button
-            @click="deleteCustomer"
-            class="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700"
-          >
-            Yes, Delete
-          </button>
-        </div>
-      </div>
-    </div>
+    <ConfirmDialog
+      :open="!!customerToDelete"
+      title="Delete Customer"
+      :message="`Delete customer ${customerToDelete?.name}?`"
+      confirm-text="Delete"
+      :loading="deleting"
+      @confirm="deleteCustomer"
+      @cancel="customerToDelete = null"
+    />
   </div>
 </template>

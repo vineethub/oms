@@ -1,12 +1,31 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, watch, onMounted } from 'vue'
 import api from '../services/api'
+import { usePermissions } from '../composables/usePermissions'
+import BaseButton from '../components/ui/BaseButton.vue'
+import BaseInput from '../components/ui/BaseInput.vue'
+import BaseSelect from '../components/ui/BaseSelect.vue'
+import BaseModal from '../components/ui/BaseModal.vue'
+import ConfirmDialog from '../components/ui/ConfirmDialog.vue'
+import StatusBadge from '../components/ui/StatusBadge.vue'
+import PaginationBar from '../components/ui/PaginationBar.vue'
+import SkeletonLoader from '../components/ui/SkeletonLoader.vue'
+import EmptyState from '../components/ui/EmptyState.vue'
+import ErrorState from '../components/ui/ErrorState.vue'
+
+const { canManageCatalog } = usePermissions()
 
 const products = ref([])
 const loading = ref(false)
 const saving = ref(false)
+const deleting = ref(false)
 const errorMessage = ref('')
 const successMessage = ref('')
+
+const search = ref('')
+const statusFilter = ref('')
+const lowStockOnly = ref(false)
+
 const showForm = ref(false)
 const editingProduct = ref(null)
 const selectedProduct = ref(null)
@@ -15,12 +34,15 @@ const productToDelete = ref(null)
 const currentPage = ref(1)
 const lastPage = ref(1)
 const totalProducts = ref(0)
+const from = ref(0)
+const to = ref(0)
 
 const emptyForm = () => ({
   name: '',
   sku: '',
   description: '',
   price: '',
+  stock_quantity: 0,
   status: 'active',
 })
 
@@ -32,15 +54,21 @@ async function loadProducts(page = currentPage.value) {
 
   try {
     const response = await api.get('/organization/products', {
-      params: { page },
+      params: {
+        page,
+        search: search.value || undefined,
+        status: statusFilter.value || undefined,
+        low_stock: lowStockOnly.value ? 1 : undefined,
+      },
     })
 
     const paginator = response.data.data
-
     products.value = paginator.data ?? []
     currentPage.value = paginator.current_page
     lastPage.value = paginator.last_page
     totalProducts.value = paginator.total
+    from.value = paginator.from ?? 0
+    to.value = paginator.to ?? 0
   } catch (error) {
     errorMessage.value =
       error.response?.data?.message || 'Unable to load products.'
@@ -63,6 +91,7 @@ function openEditForm(product) {
     sku: product.sku ?? '',
     description: product.description ?? '',
     price: product.price ?? '',
+    stock_quantity: product.stock_quantity ?? 0,
     status: product.status ?? 'active',
   }
   showForm.value = true
@@ -77,13 +106,16 @@ async function saveProduct() {
     return
   }
 
-  if (form.value.price === '' || Number(form.value.price) < 0 || !Number.isFinite(Number(form.value.price))) {
+  if (
+    form.value.price === '' ||
+    Number(form.value.price) < 0 ||
+    !Number.isFinite(Number(form.value.price))
+  ) {
     errorMessage.value = 'Please enter a valid price greater than or equal to zero.'
     return
   }
 
   saving.value = true
-
   try {
     const payload = {
       name: form.value.name.trim(),
@@ -93,16 +125,14 @@ async function saveProduct() {
       status: form.value.status,
     }
 
-    if (editingProduct.value) {
-      await api.put(
-        `/organization/products/${editingProduct.value.id}`,
-        payload,
-      )
-      successMessage.value = 'Product updated successfully.'
-    } else {
+    if (!editingProduct.value) {
+      payload.stock_quantity = Number(form.value.stock_quantity || 0)
       await api.post('/organization/products', payload)
       successMessage.value = 'Product created successfully.'
       currentPage.value = 1
+    } else {
+      await api.put(`/organization/products/${editingProduct.value.id}`, payload)
+      successMessage.value = 'Product updated successfully.'
     }
 
     showForm.value = false
@@ -119,11 +149,8 @@ async function saveProduct() {
 
 async function viewProduct(product) {
   errorMessage.value = ''
-
   try {
-    const response = await api.get(
-      `/organization/products/${product.id}`,
-    )
+    const response = await api.get(`/organization/products/${product.id}`)
     selectedProduct.value = response.data.data
   } catch (error) {
     errorMessage.value =
@@ -133,39 +160,26 @@ async function viewProduct(product) {
 
 async function deleteProduct() {
   if (!productToDelete.value) return
-
+  deleting.value = true
   errorMessage.value = ''
 
   try {
-    await api.delete(
-      `/organization/products/${productToDelete.value.id}`,
-    )
-
+    await api.delete(`/organization/products/${productToDelete.value.id}`)
     successMessage.value = 'Product deleted successfully.'
     productToDelete.value = null
 
-    const page = products.value.length === 1 && currentPage.value > 1
-      ? currentPage.value - 1
-      : currentPage.value
-
+    const page =
+      products.value.length === 1 && currentPage.value > 1
+        ? currentPage.value - 1
+        : currentPage.value
     await loadProducts(page)
   } catch (error) {
     errorMessage.value =
       error.response?.data?.message || 'Unable to delete product.'
     productToDelete.value = null
+  } finally {
+    deleting.value = false
   }
-}
-
-function changePage(page) {
-  if (page >= 1 && page <= lastPage.value) {
-    loadProducts(page)
-  }
-}
-
-function closeForm() {
-  showForm.value = false
-  editingProduct.value = null
-  form.value = emptyForm()
 }
 
 function formatPrice(price) {
@@ -176,6 +190,20 @@ function formatPrice(price) {
   })
 }
 
+let searchTimer
+watch(search, () => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    currentPage.value = 1
+    loadProducts(1)
+  }, 350)
+})
+
+watch([statusFilter, lowStockOnly], () => {
+  currentPage.value = 1
+  loadProducts(1)
+})
+
 onMounted(() => loadProducts())
 </script>
 
@@ -183,54 +211,57 @@ onMounted(() => loadProducts())
   <div class="space-y-6">
     <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
       <div>
-        <h1 class="text-2xl font-bold text-slate-800">Products</h1>
+        <h1 class="text-2xl font-bold text-slate-900">Products</h1>
         <p class="mt-1 text-sm text-slate-500">
-          Manage your organization's product catalogue.
+          Search, filter, and manage product catalog & stock visibility.
         </p>
       </div>
 
-      <button
-        @click="openCreateForm"
-        class="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
-      >
+      <BaseButton v-if="canManageCatalog" @click="openCreateForm">
         + Add Product
-      </button>
-    </div>
-
-    <div class="rounded-xl border border-slate-200 bg-white p-5">
-      <p class="text-sm text-slate-500">Total Products</p>
-      <p class="mt-2 text-2xl font-bold text-slate-800">
-        {{ totalProducts }}
-      </p>
+      </BaseButton>
     </div>
 
     <div
       v-if="successMessage"
-      class="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-700"
+      class="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700"
     >
-      {{ successMessage }}
-      <button @click="successMessage = ''" class="ml-2 font-semibold">×</button>
+      <span>{{ successMessage }}</span>
+      <button type="button" class="font-semibold" @click="successMessage = ''">×</button>
     </div>
 
-    <div
-      v-if="errorMessage"
-      class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"
-    >
-      {{ errorMessage }}
+    <ErrorState v-if="errorMessage" :message="errorMessage" @retry="loadProducts()" />
+
+    <!-- Search & Filters -->
+    <div class="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center">
+      <input
+        v-model="search"
+        type="text"
+        placeholder="Search by product name, SKU, or description..."
+        class="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none"
+      />
+      <select
+        v-model="statusFilter"
+        class="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm sm:w-44"
+      >
+        <option value="">All Statuses</option>
+        <option value="active">Active</option>
+        <option value="inactive">Inactive</option>
+      </select>
+      <label class="flex items-center gap-2 text-sm text-slate-700">
+        <input v-model="lowStockOnly" type="checkbox" class="rounded border-slate-300" />
+        Low stock only (≤ 5)
+      </label>
     </div>
 
-    <div class="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <div class="border-b border-slate-200 px-5 py-4">
-        <h2 class="font-semibold text-slate-800">Product List</h2>
-      </div>
+    <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+      <SkeletonLoader v-if="loading" :rows="6" />
 
-      <div v-if="loading" class="p-10 text-center text-sm text-slate-500">
-        Loading products...
-      </div>
-
-      <div v-else-if="products.length === 0" class="p-10 text-center text-sm text-slate-500">
-        No products found.
-      </div>
+      <EmptyState
+        v-else-if="products.length === 0"
+        title="No products found."
+        description="Try adjusting your filters or add a new product."
+      />
 
       <div v-else class="overflow-x-auto">
         <table class="w-full text-left text-sm">
@@ -239,53 +270,52 @@ onMounted(() => loadProducts())
               <th class="px-5 py-3">Product</th>
               <th class="px-5 py-3">SKU</th>
               <th class="px-5 py-3">Price</th>
+              <th class="px-5 py-3">Stock</th>
               <th class="px-5 py-3">Status</th>
               <th class="px-5 py-3 text-right">Actions</th>
             </tr>
           </thead>
 
           <tbody class="divide-y divide-slate-100">
-            <tr
-              v-for="product in products"
-              :key="product.id"
-              class="hover:bg-slate-50"
-            >
-              <td class="px-5 py-4 font-medium text-slate-800">
-                {{ product.name }}
-              </td>
-              <td class="px-5 py-4 text-slate-600">
-                {{ product.sku }}
-              </td>
-              <td class="px-5 py-4 text-slate-700">
-                {{ formatPrice(product.price) }}
-              </td>
+            <tr v-for="product in products" :key="product.id" class="hover:bg-slate-50">
+              <td class="px-5 py-4 font-medium text-slate-800">{{ product.name }}</td>
+              <td class="px-5 py-4 text-slate-600">{{ product.sku }}</td>
+              <td class="px-5 py-4 text-slate-700">{{ formatPrice(product.price) }}</td>
               <td class="px-5 py-4">
                 <span
-                  :class="product.status === 'active'
-                    ? 'bg-green-100 text-green-700'
-                    : 'bg-slate-100 text-slate-600'"
-                  class="rounded-full px-2.5 py-1 text-xs font-medium"
+                  :class="[
+                    'font-semibold',
+                    Number(product.stock_quantity) <= 5 ? 'text-red-600' : 'text-slate-700',
+                  ]"
                 >
-                  {{ product.status || 'active' }}
+                  {{ product.stock_quantity ?? 0 }}
                 </span>
               </td>
               <td class="px-5 py-4">
+                <StatusBadge :value="product.status || 'active'" />
+              </td>
+              <td class="px-5 py-4 text-right">
                 <div class="flex justify-end gap-3">
                   <button
-                    @click="viewProduct(product)"
+                    type="button"
                     class="font-medium text-blue-600 hover:text-blue-800"
+                    @click="viewProduct(product)"
                   >
                     View
                   </button>
                   <button
-                    @click="openEditForm(product)"
+                    v-if="canManageCatalog"
+                    type="button"
                     class="font-medium text-indigo-600 hover:text-indigo-800"
+                    @click="openEditForm(product)"
                   >
                     Edit
                   </button>
                   <button
-                    @click="productToDelete = product"
+                    v-if="canManageCatalog"
+                    type="button"
                     class="font-medium text-red-600 hover:text-red-800"
+                    @click="productToDelete = product"
                   >
                     Delete
                   </button>
@@ -296,205 +326,108 @@ onMounted(() => loadProducts())
         </table>
       </div>
 
-      <div
-        v-if="!loading && totalProducts > 0"
-        class="flex items-center justify-between border-t border-slate-200 px-5 py-4"
-      >
-        <p class="text-sm text-slate-500">
-          Page {{ currentPage }} of {{ lastPage }} · {{ totalProducts }} products
-        </p>
-
-        <div class="flex gap-2">
-          <button
-            @click="changePage(currentPage - 1)"
-            :disabled="currentPage === 1"
-            class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Previous
-          </button>
-          <button
-            @click="changePage(currentPage + 1)"
-            :disabled="currentPage === lastPage"
-            class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Next
-          </button>
-        </div>
-      </div>
+      <PaginationBar
+        v-if="!loading"
+        :from="from"
+        :to="to"
+        :total="totalProducts"
+        :current-page="currentPage"
+        :last-page="lastPage"
+        item-label="products"
+        @change="loadProducts"
+      />
     </div>
 
-    <!-- Create / Edit Form -->
-    <div
-      v-if="showForm"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+    <!-- Create / Edit Modal -->
+    <BaseModal
+      :open="showForm"
+      :title="editingProduct ? 'Edit Product' : 'Add Product'"
+      @close="showForm = false"
     >
-      <div class="w-full max-w-xl rounded-xl bg-white p-6 shadow-xl">
-        <div class="mb-5 flex items-center justify-between">
-          <h2 class="text-lg font-bold text-slate-800">
-            {{ editingProduct ? 'Edit Product' : 'Add Product' }}
-          </h2>
-          <button @click="closeForm" class="text-xl text-slate-400 hover:text-slate-700">
-            ×
-          </button>
+      <form id="product-form" class="space-y-4" @submit.prevent="saveProduct">
+        <BaseInput v-model="form.name" label="Name" required placeholder="Product name" />
+        <BaseInput v-model="form.sku" label="SKU" required placeholder="SKU-001" />
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <BaseInput
+            v-model="form.price"
+            label="Price"
+            type="number"
+            min="0"
+            step="0.01"
+            required
+          />
+          <BaseInput
+            v-if="!editingProduct"
+            v-model="form.stock_quantity"
+            label="Initial Stock"
+            type="number"
+            min="0"
+          />
         </div>
+        <div>
+          <label class="mb-1.5 block text-sm font-medium text-slate-700">Description</label>
+          <textarea
+            v-model="form.description"
+            rows="2"
+            class="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm"
+            placeholder="Product description"
+          />
+        </div>
+        <BaseSelect
+          v-model="form.status"
+          label="Status"
+          :options="[
+            { value: 'active', label: 'Active' },
+            { value: 'inactive', label: 'Inactive' },
+          ]"
+        />
+      </form>
+      <template #footer>
+        <BaseButton variant="secondary" @click="showForm = false">Cancel</BaseButton>
+        <BaseButton type="submit" form="product-form" :loading="saving">
+          {{ editingProduct ? 'Update Product' : 'Create Product' }}
+        </BaseButton>
+      </template>
+    </BaseModal>
 
-        <form @submit.prevent="saveProduct" class="space-y-4">
-          <div>
-            <label class="mb-1 block text-sm font-medium text-slate-700">Name *</label>
-            <input
-              v-model="form.name"
-              required
-              maxlength="255"
-              class="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-blue-500"
-              placeholder="Product name"
-            />
-          </div>
-
-          <div>
-            <label class="mb-1 block text-sm font-medium text-slate-700">SKU *</label>
-            <input
-              v-model="form.sku"
-              required
-              maxlength="255"
-              class="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-blue-500"
-              placeholder="Unique product SKU"
-            />
-          </div>
-
-          <div>
-            <label class="mb-1 block text-sm font-medium text-slate-700">Description</label>
-            <textarea
-              v-model="form.description"
-              rows="3"
-              class="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-blue-500"
-              placeholder="Product description"
-            ></textarea>
-          </div>
-
-          <div class="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label class="mb-1 block text-sm font-medium text-slate-700">Price (₹) *</label>
-              <input
-                v-model="form.price"
-                type="number"
-                min="0"
-                step="0.01"
-                required
-                class="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-blue-500"
-                placeholder="0.00"
-              />
-            </div>
-
-            <div>
-              <label class="mb-1 block text-sm font-medium text-slate-700">Status</label>
-              <select
-                v-model="form.status"
-                class="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-blue-500"
-              >
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="flex justify-end gap-3 pt-3">
-            <button
-              type="button"
-              @click="closeForm"
-              class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              :disabled="saving"
-              class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-            >
-              {{ saving ? 'Saving...' : editingProduct ? 'Update Product' : 'Create Product' }}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-
-    <!-- Product Details -->
-    <div
-      v-if="selectedProduct"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+    <!-- View Modal -->
+    <BaseModal
+      :open="!!selectedProduct"
+      :title="selectedProduct?.name || 'Product Details'"
+      @close="selectedProduct = null"
     >
-      <div class="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl">
-        <div class="mb-5 flex items-center justify-between">
-          <h2 class="text-lg font-bold text-slate-800">Product Details</h2>
-          <button
-            @click="selectedProduct = null"
-            class="text-xl text-slate-400 hover:text-slate-700"
-          >
-            ×
-          </button>
+      <div v-if="selectedProduct" class="space-y-3 text-sm">
+        <div class="flex justify-between">
+          <span class="text-slate-500">SKU</span>
+          <span class="font-medium text-slate-900">{{ selectedProduct.sku }}</span>
         </div>
-
-        <dl class="space-y-4 text-sm">
-          <div>
-            <dt class="text-slate-500">Name</dt>
-            <dd class="mt-1 font-medium text-slate-800">{{ selectedProduct.name }}</dd>
-          </div>
-          <div>
-            <dt class="text-slate-500">SKU</dt>
-            <dd class="mt-1 text-slate-800">{{ selectedProduct.sku }}</dd>
-          </div>
-          <div>
-            <dt class="text-slate-500">Description</dt>
-            <dd class="mt-1 text-slate-800">{{ selectedProduct.description || '—' }}</dd>
-          </div>
-          <div>
-            <dt class="text-slate-500">Price</dt>
-            <dd class="mt-1 text-slate-800">{{ formatPrice(selectedProduct.price) }}</dd>
-          </div>
-          <div>
-            <dt class="text-slate-500">Status</dt>
-            <dd class="mt-1 font-medium text-slate-800">{{ selectedProduct.status }}</dd>
-          </div>
-        </dl>
-
-        <div class="mt-6 flex justify-end">
-          <button
-            @click="selectedProduct = null"
-            class="rounded-lg bg-slate-800 px-4 py-2 text-sm font-medium text-white"
-          >
-            Close
-          </button>
+        <div class="flex justify-between">
+          <span class="text-slate-500">Price</span>
+          <span class="font-medium text-slate-900">{{ formatPrice(selectedProduct.price) }}</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-500">Available Stock</span>
+          <span class="font-medium text-slate-900">{{ selectedProduct.stock_quantity }}</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-500">Status</span>
+          <StatusBadge :value="selectedProduct.status" />
+        </div>
+        <div v-if="selectedProduct.description" class="border-t border-slate-100 pt-3">
+          <p class="text-xs text-slate-500">Description</p>
+          <p class="mt-1 text-slate-700">{{ selectedProduct.description }}</p>
         </div>
       </div>
-    </div>
+    </BaseModal>
 
-    <!-- Delete Confirmation -->
-    <div
-      v-if="productToDelete"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-    >
-      <div class="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
-        <h2 class="text-lg font-bold text-slate-800">Delete Product?</h2>
-        <p class="mt-2 text-sm text-slate-600">
-          Are you sure you want to delete
-          <strong>{{ productToDelete.name }}</strong>?
-        </p>
-
-        <div class="mt-6 flex justify-end gap-3">
-          <button
-            @click="productToDelete = null"
-            class="rounded-lg border border-slate-300 px-4 py-2 text-sm"
-          >
-            Cancel
-          </button>
-          <button
-            @click="deleteProduct"
-            class="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700"
-          >
-            Yes, Delete
-          </button>
-        </div>
-      </div>
-    </div>
+    <ConfirmDialog
+      :open="!!productToDelete"
+      title="Delete Product"
+      :message="`Delete product ${productToDelete?.name}?`"
+      confirm-text="Delete"
+      :loading="deleting"
+      @confirm="deleteProduct"
+      @cancel="productToDelete = null"
+    />
   </div>
 </template>
-

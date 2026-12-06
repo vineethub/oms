@@ -20,11 +20,13 @@ const routes = [
         path: 'dashboard',
         name: 'Dashboard',
         component: () => import('../views/DashboardView.vue'),
+        meta: { roles: ['Admin', 'Manager'] },
       },
       {
         path: 'orders/create',
         name: 'CreateOrder',
         component: () => import('../views/OrderCreateView.vue'),
+        meta: { roles: ['Admin', 'Manager'] },
       },
       {
         path: 'orders',
@@ -40,6 +42,7 @@ const routes = [
         path: 'orders/:id/edit',
         name: 'EditOrder',
         component: () => import('../views/EditOrderView.vue'),
+        meta: { roles: ['Admin', 'Manager'] },
       },
       {
         path: 'customers',
@@ -55,21 +58,25 @@ const routes = [
         path: 'inventory',
         name: 'Inventory',
         component: () => import('../views/InventoryView.vue'),
+        meta: { roles: ['Admin', 'Manager'] },
       },
       {
         path: 'users',
         name: 'Users',
         component: () => import('../views/UsersView.vue'),
+        meta: { roles: ['Admin', 'Manager'] },
       },
       {
         path: 'reports',
         name: 'Reports',
         component: () => import('../views/ReportsView.vue'),
+        meta: { roles: ['Admin', 'Manager'] },
       },
       {
         path: 'audit-logs',
         name: 'AuditLogs',
         component: () => import('../views/AuditLogsView.vue'),
+        meta: { roles: ['Admin'] },
       },
       {
         path: 'platform/organizations',
@@ -85,6 +92,12 @@ const router = createRouter({
   history: createWebHistory(),
   routes,
 })
+
+function extractRoles(user) {
+  return (user?.roles ?? []).map((role) =>
+    typeof role === 'string' ? role : role.name
+  )
+}
 
 router.beforeEach(async (to) => {
   const authStore = useAuthStore()
@@ -105,11 +118,17 @@ router.beforeEach(async (to) => {
     return
   }
 
-  const isPlatformAdmin = authStore.user?.is_platform_admin === true ||
+  const isPlatformAdmin =
+    authStore.user?.is_platform_admin === true ||
     authStore.user?.is_platform_admin === 1
 
+  const userRoles = extractRoles(authStore.user)
+  const defaultHome = userRoles.some((r) => ['Admin', 'Manager'].includes(r))
+    ? '/dashboard'
+    : '/orders'
+
   if (to.meta.requiresPlatformAdmin && !isPlatformAdmin) {
-    return '/dashboard'
+    return defaultHome
   }
 
   if (isPlatformAdmin && to.path !== '/platform/organizations') {
@@ -117,9 +136,15 @@ router.beforeEach(async (to) => {
   }
 
   if (to.path === '/login') {
-    return isPlatformAdmin ? '/platform/organizations' : '/dashboard'
+    return isPlatformAdmin ? '/platform/organizations' : defaultHome
+  }
+
+  if (Array.isArray(to.meta.roles) && to.meta.roles.length > 0) {
+    const allowed = to.meta.roles.some((role) => userRoles.includes(role))
+    if (!allowed) {
+      return defaultHome
+    }
   }
 })
 
 export default router
-
