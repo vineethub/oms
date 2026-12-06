@@ -1,272 +1,207 @@
 # Order Management System (OMS)
 
-A multi-tenant Order Management System built with Laravel 13 and MySQL.
+A production-oriented, multi-tenant **Order Management System (OMS)** built with **Laravel 13 + MySQL 8** on the backend and **Vue 3 + Pinia + Tailwind CSS** on the frontend.
 
-The application provides APIs for managing organizations, users, customers, products, orders, inventory, assignments, dashboards, and reports.
+The application manages the full B2B/SaaS order lifecycle — from customer and product catalog management, multi-step order creation, server-side financial calculations, strict state-machine transitions, inventory concurrency locking, queued domain notifications, audit logging, and analytics reporting.
 
-The project focuses on secure organization-level data isolation, role-based permissions, reliable order processing, inventory consistency, and automated testing.
+---
 
 ## Project Status
 
 | Component | Status |
 |---|---|
-| Laravel backend | Implemented |
-| REST APIs | Implemented |
-| Authentication and authorization | Implemented |
-| Multi-tenancy | Implemented |
-| Customer management | Implemented |
-| Product management | Implemented |
-| Order management | Implemented |
-| Inventory management | Implemented |
-| Dashboard and reports | Implemented |
-| Automated backend tests | Implemented |
-| Vue frontend | Planned |
+| Laravel 13 REST API | Implemented |
+| Sanctum Authentication & Rate Limiting | Implemented |
+| Multi-Tenancy (Organization Isolation) | Implemented |
+| RBAC (`Admin`, `Manager`, `Staff`, Platform Admin) | Implemented |
+| Service Layer, Form Requests, Resources, Policies | Implemented |
+| Order Lifecycle, Status History & Optimistic Locking | Implemented |
+| Inventory Concurrency Locking (`lockForUpdate`) | Implemented |
+| Events, Queued Listeners & In-App Notifications | Implemented |
+| Dashboard Analytics & Revenue Trends (`day`/`week`/`month`) | Implemented |
+| Vue 3 SPA Frontend (Reusable UI System + 5-Step Wizard) | Implemented |
+| Automated Backend (PHPUnit) & Frontend (Vitest) Tests | Implemented |
+| Postman Collection & GitHub Actions CI | Implemented |
+
+---
 
 ## Technology Stack
 
 ### Backend
-- PHP 8.5
-- Laravel 13
-- MySQL 8
-- Laravel Sanctum
-- Spatie Laravel Permission
-- Eloquent ORM
-- PHPUnit
+- **PHP 8.3+** & **Laravel 13**
+- **MySQL 8** (SQLite `:memory:` for fast automated test execution)
+- **Laravel Sanctum** (Bearer token API authentication)
+- **Spatie Laravel Permission** (Role & permission management)
+- **Laravel Queues, Events & Notifications** (Async notification & low-stock alert processing)
+- **PHPUnit** (111 feature/unit tests)
 
-### Planned Frontend
-- Vue 3
-- Composition API
-- Pinia
-- Vue Router
-- Axios
-- Tailwind CSS
+### Frontend
+- **Vue 3** (Composition API) & **Vite**
+- **Pinia** (Authentication & global state)
+- **Vue Router** (Role-guarded SPA routing)
+- **Axios** (Centralized HTTP client with token interceptor)
+- **Tailwind CSS** + reusable UI component library (`BaseButton`, `BaseInput`, `BaseSelect`, `BaseModal`, `ConfirmDialog`, `StatusBadge`, `PaginationBar`, `SkeletonLoader`, `EmptyState`, `ErrorState`, `NotificationBell`)
+- **Vitest** + **Vue Test Utils**
 
-The frontend is not currently included in this repository.
-
-## Main Features
-
-### 1. Multi-Tenant Organization Management
-- Organization creation and management.
-- Organization-level data isolation.
-- Platform administrator access.
-- Active and inactive organization management.
-
-### 2. User Management and Permissions
-- Admin, Manager, and Staff roles.
-- Role-based API permissions.
-- Organization-level user management.
-- User activation and deactivation.
-- Sanctum-protected API routes.
-
-### 3. Customer Management
-- Create, view, update, and delete customers.
-- Customer status management.
-- Organization-specific customer records.
-- Paginated customer listing.
-
-### 4. Product Management
-- Create, view, update, and delete products.
-- Organization-specific SKU uniqueness.
-- Product pricing and status management.
-- Stock management through inventory operations.
-
-### 5. Order Management
-- Create and manage orders.
-- Order item snapshots.
-- Backend-side subtotal, discount, tax, and total calculations.
-- Order assignment to employees.
-- Priority management.
-- Controlled order status transitions.
-- Optimistic concurrency using order versions.
-- Soft deletion for eligible orders.
-
-### 6. Inventory Management
-- Manual stock additions and subtractions.
-- Automatic stock deduction on order confirmation.
-- Stock restoration when an eligible confirmed order is cancelled.
-- Inventory transaction history.
-- Database transactions and row-level locking.
-
-### 7. Dashboard and Reports
-- Organization dashboard statistics.
-- Sales reports.
-- Order reports.
-- Product performance reports.
-- Inventory reports.
-- Date filtering and pagination where supported.
-
-### 8. Activity Tracking
-- Order activity logging.
-- User and organization association.
-- Polymorphic activity records.
-- Order activity retrieval API.
-
-## Architecture
-
-The backend follows Laravel's application structure, using controllers, Eloquent models, middleware, database transactions, and permission checks.
-
-Multi-tenancy uses a shared database with organization-level ownership.
-
-Tenant-owned Customer, Product, and Order queries use an organization global scope. Inventory transactions are explicitly filtered by organization.
-
-The application uses:
-- Laravel Sanctum for API authentication.
-- Spatie Laravel Permission for roles and permissions.
-- Database transactions for critical operations.
-- `lockForUpdate()` for inventory concurrency protection.
-- Order version checks to detect conflicting updates.
+---
 
 ## Repository Structure
 
 ```text
 oms/
+├── .github/workflows/ci.yml          # Automated backend + frontend CI pipeline
 ├── backend/
 │   ├── app/
-│   ├── bootstrap/
-│   ├── config/
+│   │   ├── Events/                   # OrderAssigned, OrderStatusChanged, LowStockDetected
+│   │   ├── Exceptions/               # DomainRuleException + global API JSON handlers
+│   │   ├── Http/
+│   │   │   ├── Controllers/Api/      # Thin REST controllers
+│   │   │   ├── Middleware/           # EnsureOrganization, EnsurePlatformAdmin
+│   │   │   ├── Requests/             # FormRequest validation classes
+│   │   │   └── Resources/            # JsonResource API transformers
+│   │   ├── Listeners/                # Queued (ShouldQueue) event listeners
+│   │   ├── Models/                   # Eloquent models + OrganizationScope
+│   │   ├── Notifications/            # Database notifications
+│   │   ├── Policies/                 # OrderPolicy
+│   │   ├── Services/                 # OrderService, ActivityLogService
+│   │   └── Support/                  # ApiResponse helper
 │   ├── database/
 │   │   ├── factories/
 │   │   ├── migrations/
-│   │   └── seeders/
-│   ├── routes/
-│   ├── tests/
-│   ├── composer.json
-│   └── README.md
-│
+│   │   └── seeders/                  # RolePermissionSeeder, OmsDemoSeeder
+│   ├── routes/api.php
+│   └── tests/Feature/
+├── frontend/
+│   └── src/
+│       ├── __tests__/                # Vitest component & view tests
+│       ├── components/ui/            # Reusable design-system components
+│       ├── composables/              # usePermissions
+│       ├── layouts/                  # AppLayout with NotificationBell
+│       ├── router/                   # Route-level auth & role guards
+│       ├── services/                 # Axios API client
+│       ├── stores/                   # Pinia auth store
+│       └── views/                    # Dashboard, Orders, Wizard, Details, etc.
 ├── docs/
 │   ├── api-documentation.md
 │   ├── architecture.md
 │   ├── database-design.md
+│   ├── oms-postman-collection.json
 │   ├── order-workflow.md
 │   └── technical-notes.md
-│
-├── .gitignore
 └── README.md
 ```
 
-## Getting Started
+---
+
+## Installation & Setup
 
 ### Prerequisites
+- PHP 8.3+, Composer
+- MySQL 8
+- Node.js 20+, npm
 
-- PHP 8.5 or a compatible version satisfying the project's Composer requirements.
-- Composer.
-- MySQL 8.
-- Required PHP extensions for Laravel and the installed Composer dependencies.
-
-### Backend Installation
-
-1. Clone the repository:
-
-```bash
-git clone https://github.com/vineethub/oms.git
-cd oms
-```
-
-2. Open the backend directory:
+### 1. Backend Setup
 
 ```bash
 cd backend
-```
-
-3. Install dependencies:
-
-```bash
 composer install
-```
-
-4. Create the environment file:
-
-```bash
 cp .env.example .env
-```
-
-5. Generate the application key:
-
-```bash
 php artisan key:generate
 ```
 
-6. Configure your MySQL database in `.env`:
+Configure MySQL in `backend/.env`:
 
 ```env
 DB_CONNECTION=mysql
 DB_HOST=127.0.0.1
 DB_PORT=3306
 DB_DATABASE=oms_db
-DB_USERNAME=your_database_username
-DB_PASSWORD=your_database_password
+DB_USERNAME=your_mysql_user
+DB_PASSWORD=your_mysql_password
+QUEUE_CONNECTION=database
 ```
 
-7. Run migrations and seeders:
+Run migrations and seed demo data (creates 2 organizations, Admin/Manager/Staff users, 100 customers/org, 50 products/org, 500+ orders/org, status histories, notes, and audit logs):
 
 ```bash
 php artisan migrate --seed
-```
-
-8. Start the Laravel development server:
-
-```bash
 php artisan serve
 ```
 
-The backend will normally be available at:
+Start the queue worker (in a separate terminal) to process queued notification listeners:
 
-`http://127.0.0.1:8000`
+```bash
+php artisan queue:work
+```
+
+Demo login credentials (password for all seeded users: `Password@123`):
+- `admin@acme-technologies.test` (Admin)
+- `manager@acme-technologies.test` (Manager)
+- `staff@acme-technologies.test` (Staff)
+
+### 2. Frontend Setup
+
+```bash
+cd frontend
+npm install
+```
+
+Create `frontend/.env` if needed (defaults to `http://127.0.0.1:8000/api`):
+
+```env
+VITE_API_BASE_URL=http://127.0.0.1:8000/api
+```
+
+Start the dev server:
+
+```bash
+npm run dev
+```
+
+---
 
 ## Running Tests
 
-Run the backend test suite:
+### Backend (PHPUnit)
 
 ```bash
+cd backend
 php artisan test
 ```
 
-Latest verified result:
+Verified result: **111 tests passed (409 assertions)**.
 
-- 89 tests passed.
-- 318 assertions passed.
+### Frontend (Vitest & Production Build)
 
-## API Documentation
+```bash
+cd frontend
+npm test
+npm run build
+```
 
-Detailed API documentation is available in:
+Verified result: **5 test files / 8 tests passed**, Vite production bundle built cleanly.
 
-[`docs/api-documentation.md`](docs/api-documentation.md)
+---
 
-Additional technical documentation:
+## API Documentation & Postman
 
-| Document | Description |
-|---|---|
-| [Architecture](docs/architecture.md) | Application architecture and design decisions |
-| [Database Design](docs/database-design.md) | Database tables, relationships, indexes, and tenant isolation |
-| [Order Workflow](docs/order-workflow.md) | Order lifecycle and inventory business rules |
-| [Technical Notes](docs/technical-notes.md) | Technology choices, implementation notes, and future improvements |
+- Markdown Reference: [`docs/api-documentation.md`](docs/api-documentation.md)
+- Postman Collection (v2.1): [`docs/oms-postman-collection.json`](docs/oms-postman-collection.json)
 
-## Security Notes
+---
 
-- Do not commit `.env` files or application secrets.
-- Use organization-level authorization for tenant-owned data.
-- Protect authenticated endpoints with Sanctum.
-- Apply permission checks to restricted operations.
-- Validate all incoming API data.
-- Use database transactions for critical order and inventory operations.
+## Architecture & Trade-offs
 
-## Future Improvements
+Detailed breakdowns are in [`docs/architecture.md`](docs/architecture.md), [`docs/database-design.md`](docs/database-design.md), [`docs/order-workflow.md`](docs/order-workflow.md), and [`docs/technical-notes.md`](docs/technical-notes.md).
 
-Potential enhancements include:
-- Vue 3 frontend.
-- Automated notifications.
-- Background queue processing.
-- Real-time order updates.
-- CSV and PDF exports.
-- Advanced reporting.
-- Monitoring and CI/CD automation.
+Key highlights:
+- **Thin Controllers + Service Layer:** `OrderController` delegates transactional workflows, pricing math, stock locking, status history, and event dispatch to `OrderService`, while `OrderPolicy` enforces object-level RBAC (e.g., `Staff` only accesses assigned orders).
+- **Concurrency & Data Integrity:** `DB::transaction` + `lockForUpdate()` prevents negative stock race conditions; `version` column implements optimistic locking (`409 Conflict` on stale updates).
+- **Scalability Mindset:** Composite MySQL indexes on tenant/status/date columns, backend pagination everywhere, and async server-side search in the order wizard (`OrderCreateView.vue`) instead of loading full tables into memory.
+- **Database Notifications + Queued Listeners:** Events (`OrderAssigned`, `OrderStatusChanged`, `LowStockDetected`) use `$afterCommit = true` queued listeners (`ShouldQueue`) so transactions never emit phantom notifications if rolled back.
 
-## AI Tool Usage
+---
 
-ChatGPT was used to assist with planning, technical discussions, documentation, debugging, and code review.
+## AI Usage Disclosure
 
-The developer is responsible for reviewing, understanding, testing, and explaining the final implementation.
-
-## Author
-
-Developed as an Order Management System project demonstrating Laravel backend development, REST API design, multi-tenancy, authorization, database reliability, and automated testing.
+AI coding assistants (ChatGPT & Antigravity/Gemini) were used during development for architectural planning, refactoring controllers into Services/FormRequests/Policies/Resources, generating boilerplate tests and documentation, and identifying edge cases. All generated code was reviewed, refactored where needed (e.g., preserving paginator contracts while introducing `JsonResource` transformers, fixing deterministic ordering on `OrderStatusHistory` queries, and securing `Staff` order scoping), and verified by running the full PHPUnit and Vitest suites.
