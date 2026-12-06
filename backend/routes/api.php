@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\ActivityLogController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\Platform\OrganizationController as PlatformOrganizationController;
+use App\Http\Controllers\Api\ReportController;
 
 
 Route::get('/user', function (Request $request) {
@@ -121,6 +122,27 @@ Route::middleware(['auth:sanctum', 'organization'])
             [DashboardController::class, 'index']
         );
 
+        // Reports & Analytics
+        Route::middleware('permission:view-reports')->get(
+            '/reports/sales',
+            [ReportController::class, 'sales']
+        );
+
+        Route::middleware('permission:view-reports')->get(
+            '/reports/orders', 
+            [ReportController::class, 'orders']
+        );
+
+        Route::middleware('permission:view-reports')->get(
+            '/reports/product-performance',
+            [ReportController::class, 'productPerformance']
+        );
+
+        Route::middleware('permission:view-reports')->get(
+            '/reports/inventory', 
+            [ReportController::class, 'inventory']
+        );
+
         // User Management
         Route::middleware('permission:view-users')->get(
             '/users',
@@ -141,6 +163,7 @@ Route::middleware(['auth:sanctum', 'organization'])
             '/users/{user}/status',
             [UserController::class, 'updateStatus']
         );
+
 
     });
 
