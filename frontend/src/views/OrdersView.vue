@@ -12,6 +12,7 @@ const errorMessage = ref('')
 const search = ref('')
 const selectedStatus = ref('')
 const selectedPriority = ref('')
+const selectedOrderDate = ref('')
 
 const currentPage = ref(1)
 const perPage = 10
@@ -44,6 +45,7 @@ async function loadOrders() {
         search: search.value || undefined,
         status: selectedStatus.value || undefined,
         priority: selectedPriority.value || undefined,
+        order_date: selectedOrderDate.value || undefined,
       },
     })
 
@@ -73,6 +75,14 @@ function changePage(page) {
 function resetFilters() {
   currentPage.value = 1
   loadOrders()
+}
+
+function clearFilters() {
+  search.value = ''
+  selectedStatus.value = ''
+  selectedPriority.value = ''
+  selectedOrderDate.value = ''
+  currentPage.value = 1
 }
 
 function formatCurrency(value) {
@@ -131,7 +141,10 @@ watch(search, () => {
   searchTimeout = setTimeout(resetFilters, 400)
 })
 
-watch([selectedStatus, selectedPriority], resetFilters)
+watch(
+  [selectedStatus, selectedPriority, selectedOrderDate],
+  resetFilters
+)
 
 onMounted(loadOrders)
 </script>
@@ -164,30 +177,62 @@ onMounted(loadOrders)
     </div>
 
     <!-- Filters -->
-    <div class="flex flex-col gap-4 rounded-xl bg-white p-5 shadow-sm md:flex-row">
-      <input
-        v-model="search"
-        @input="resetPage"
-        type="text"
-        placeholder="Search order number or customer..."
-        class="w-full rounded-lg border border-gray-300 px-4 py-2.5 text-sm focus:border-blue-500 focus:outline-none md:flex-1"
-      />
+        <div class="flex flex-col gap-4 rounded-xl bg-white p-5 shadow-sm md:flex-row md:flex-wrap">
+        <!-- Search -->
+        <input
+            v-model="search"
+            type="text"
+            placeholder="Search order number or customer..."
+            class="w-full rounded-lg border border-gray-300 px-4 py-2.5 text-sm focus:border-blue-500 focus:outline-none md:flex-1"
+        />
 
-      <select
-        v-model="selectedStatus"
-        @change="resetPage"
-        class="rounded-lg border border-gray-300 px-4 py-2.5 text-sm md:w-56"
-      >
-        <option value="">All Statuses</option>
-        <option
-          v-for="status in statuses"
-          :key="status"
-          :value="status"
+        <!-- Status -->
+        <select
+            v-model="selectedStatus"
+            class="rounded-lg border border-gray-300 px-4 py-2.5 text-sm md:w-48"
         >
-          {{ formatLabel(status) }}
-        </option>
-      </select>
-    </div>
+            <option value="">All Statuses</option>
+            <option
+            v-for="status in statuses"
+            :key="status"
+            :value="status"
+            >
+            {{ formatLabel(status) }}
+            </option>
+        </select>
+
+        <!-- Priority -->
+        <select
+            v-model="selectedPriority"
+            class="rounded-lg border border-gray-300 px-4 py-2.5 text-sm md:w-48"
+        >
+            <option value="">All Priorities</option>
+            <option
+            v-for="priority in priorities"
+            :key="priority"
+            :value="priority"
+            >
+            {{ formatLabel(priority) }}
+            </option>
+        </select>
+
+        <!-- Order Date -->
+        <input
+            v-model="selectedOrderDate"
+            type="date"
+            class="rounded-lg border border-gray-300 px-4 py-2.5 text-sm md:w-48"
+        />
+
+        <button
+        @click="clearFilters"
+        class="rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+        >
+        Clear Filters
+        </button>
+        </div>
+
+        
+
 
     <!-- Orders table -->
     <div class="overflow-hidden rounded-xl bg-white shadow-sm">

@@ -34,6 +34,10 @@ const assignLoading = ref(false)
 const assignMessage = ref('')
 const assignError = ref('')
 
+const deleteLoading = ref(false)
+const deleteError = ref('')
+const showDeleteConfirmation = ref(false)
+
 const statusTransitions = {
   draft: ['pending', 'cancelled'],
   pending: ['confirmed', 'cancelled'],
@@ -146,6 +150,24 @@ async function assignOrder() {
   }
 }
 
+async function deleteOrder() {
+  deleteLoading.value = true
+  deleteError.value = ''
+
+  try {
+    await api.delete(`/organization/orders/${route.params.id}`)
+
+    router.push('/orders')
+  } catch (error) {
+    deleteError.value =
+      error.response?.data?.message || 'Unable to delete order.'
+
+    showDeleteConfirmation.value = false
+  } finally {
+    deleteLoading.value = false
+  }
+}
+
 function formatCurrency(value) {
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
@@ -208,6 +230,15 @@ onMounted(async () => {
         Edit Order
         </button>
 
+        <button
+        v-if="['draft', 'cancelled'].includes(order?.status)"
+        @click="showDeleteConfirmation = true"
+        class="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700"
+        >
+        Delete Order
+        </button>
+        
+
       <div>
         <h1 class="text-2xl font-bold text-gray-900">Order Details</h1>
         <p class="text-sm text-gray-500">
@@ -231,6 +262,43 @@ onMounted(async () => {
     </div>
 
     <template v-else-if="order">
+
+        <div
+            v-if="showDeleteConfirmation"
+            class="rounded-xl border border-red-200 bg-red-50 p-5"
+            >
+            <h3 class="text-lg font-semibold text-red-800">
+                Delete this order?
+            </h3>
+
+            <p class="mt-2 text-sm text-red-700">
+                Are you sure you want to delete order
+                <strong>{{ order.order_number }}</strong>?
+                This action cannot be undone.
+            </p>
+
+            <p v-if="deleteError" class="mt-3 text-sm text-red-700">
+                {{ deleteError }}
+            </p>
+
+            <div class="mt-4 flex gap-3">
+                <button
+                @click="deleteOrder"
+                :disabled="deleteLoading"
+                class="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                >
+                {{ deleteLoading ? 'Deleting...' : 'Yes, Delete Order' }}
+                </button>
+
+                <button
+                @click="showDeleteConfirmation = false"
+                :disabled="deleteLoading"
+                class="rounded-lg border border-gray-300 px-4 py-2 text-sm hover:bg-white"
+                >
+                Cancel
+                </button>
+            </div>
+            </div>
 
         <div class="rounded-xl border border-gray-200 bg-white p-6">
             <h3 class="text-lg font-semibold text-gray-900">
