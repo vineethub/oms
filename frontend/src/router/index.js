@@ -1,4 +1,3 @@
-
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 
@@ -72,6 +71,12 @@ const routes = [
         name: 'AuditLogs',
         component: () => import('../views/AuditLogsView.vue'),
       },
+      {
+        path: 'platform/organizations',
+        name: 'PlatformOrganizations',
+        component: () => import('../views/PlatformOrganizationsView.vue'),
+        meta: { requiresPlatformAdmin: true },
+      },
     ],
   },
 ]
@@ -88,9 +93,7 @@ router.beforeEach(async (to) => {
     try {
       await authStore.fetchUser()
     } catch {
-      localStorage.removeItem('oms_token')
-      authStore.token = null
-      authStore.user = null
+      authStore.clearAuth()
     }
   }
 
@@ -98,9 +101,25 @@ router.beforeEach(async (to) => {
     return '/login'
   }
 
-  if (to.path === '/login' && authStore.isAuthenticated) {
+  if (!authStore.isAuthenticated) {
+    return
+  }
+
+  const isPlatformAdmin = authStore.user?.is_platform_admin === true ||
+    authStore.user?.is_platform_admin === 1
+
+  if (to.meta.requiresPlatformAdmin && !isPlatformAdmin) {
     return '/dashboard'
+  }
+
+  if (isPlatformAdmin && to.path !== '/platform/organizations') {
+    return '/platform/organizations'
+  }
+
+  if (to.path === '/login') {
+    return isPlatformAdmin ? '/platform/organizations' : '/dashboard'
   }
 })
 
 export default router
+

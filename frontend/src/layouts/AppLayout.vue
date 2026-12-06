@@ -15,6 +15,11 @@ const isAdmin = computed(() =>
   )
 )
 
+const isPlatformAdmin = computed(() =>
+  authStore.user?.is_platform_admin === true ||
+  authStore.user?.is_platform_admin === 1
+)
+
 const menuItems = [
   { label: 'Dashboard', path: '/dashboard' },
   { label: 'Orders', path: '/orders' },
@@ -25,6 +30,14 @@ const menuItems = [
   { label: 'Reports', path: '/reports' },
   { label: 'Audit Logs', path: '/audit-logs', adminOnly: true },
 ]
+
+const visibleMenuItems = computed(() => {
+  if (isPlatformAdmin.value) {
+    return [{ label: 'Platform Organizations', path: '/platform/organizations' }]
+  }
+
+  return menuItems.filter(item => !item.adminOnly || isAdmin.value)
+})
 
 async function handleLogout() {
   try {
@@ -57,7 +70,7 @@ async function handleLogout() {
         </p>
 
         <RouterLink
-          v-for="item in menuItems"
+          v-for="item in visibleMenuItems"
           :key="item.path"
           :to="item.path"
           class="block rounded-lg px-4 py-3 text-sm text-slate-300 transition hover:bg-slate-800 hover:text-white"
@@ -68,8 +81,10 @@ async function handleLogout() {
       </nav>
 
       <div class="absolute bottom-0 w-full border-t border-slate-700 p-4">
-        <p class="text-sm font-medium">OMS Admin</p>
-        <p class="mt-1 text-xs text-slate-400">Administrator</p>
+        <p class="text-sm font-medium">{{ authStore.user?.name || 'OMS User' }}</p>
+        <p class="mt-1 text-xs text-slate-400">
+          {{ isPlatformAdmin ? 'Platform Administrator' : 'Organization User' }}
+        </p>
       </div>
     </aside>
 

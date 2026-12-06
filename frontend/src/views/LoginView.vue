@@ -22,7 +22,11 @@ async function handleLogin() {
       password: password.value,
     })
 
-    router.push('/dashboard')
+    router.push(
+  authStore.user?.is_platform_admin
+    ? '/platform/organizations'
+    : '/dashboard'
+)
   } catch (error) {
     const status = error.response?.status
 
