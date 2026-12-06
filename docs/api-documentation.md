@@ -2,586 +2,553 @@
 
 ## 1. Overview
 
-The Order Management System (OMS) provides RESTful APIs built with Laravel.
+This document describes the implemented REST API for the Order Management System (OMS).
 
-The APIs are responsible for:
+**Backend:** Laravel 13
+**Authentication:** Laravel Sanctum
+**Authorization:** Spatie Laravel Permission
+**Database:** MySQL
+**API prefix:** `/api`
 
-- User authentication and authorization
-- Dashboard statistics
-- Customer management
-- Product management
-- Order management
-- Order status management
-- Order assignment
-- Order notes
-- Notifications
+All organization APIs require authentication and an active organization. Platform APIs are restricted to Platform Super Admin users.
 
-### Base URL
+## 2. Authentication and access control
 
-```text
-http://localhost:8000/api
-```
+Protected endpoints use Laravel Sanctum authentication.
 
-### API Format
+### Authentication requirements
 
-- Protocol: HTTP/HTTPS
-- Data format: JSON
-- Authentication: Laravel Sanctum
-- Database: MySQL 8
+- Send a valid Sanctum-authenticated request.
+- Organization endpoints require an active user belonging to an active organization.
+- Platform endpoints require an active Platform Super Admin.
+- Users can access only data belonging to their organization.
 
-All protected endpoints require an authenticated user.
-
----
-
-## 2. Authentication
-
-Authentication will use Laravel Sanctum with a first-party SPA authentication flow.
+The API currently exposes:
 
 | Method | Endpoint | Description |
 |---|---|---|
-| POST | `/login` | Authenticate user |
-| POST | `/logout` | Logout user |
-| GET | `/user` | Get authenticated user |
+| GET | `/api/user` | Retrieve the authenticated user |
 
-### Login
+Login and logout endpoints are not registered in the current API routes.
 
-**POST** `/api/login`
+### User roles
 
-Request:
+The system supports three organization roles:
+
+- **Admin:** Full organization management permissions.
+- **Manager:** Operational management with restrictions on Admin accounts.
+- **Staff:** Limited access to customers, products, orders, and assigned order processing.
+
+Platform Super Admin access is controlled separately through the `is_platform_admin` user attribute.
+
+## 3. Organization APIs
+
+All endpoints in this section use the `/api/organization` prefix.
+
+### 3.1 Organization profile
+
+| Method | Endpoint | Permission |
+|---|---|---|
+| GET | `/api/organization/profile` | Organization access |
+
+Returns the current user's organization information.
+
+### 3.2 Dashboard
+
+| Method | Endpoint | Permission |
+|---|---|---|
+| GET | `/api/organization/dashboard` | `view-dashboard` |
+
+Returns organization dashboard statistics.
+
+Response data includes:
+
+- Total orders and counts by status.
+- Total customers.
+- Total products.
+- Low-stock products (stock quantity ≤ 5).
+- Revenue from completed orders only.
+
+### 3.3 Customers
+
+| Method | Endpoint | Permission |
+|---|---|---|
+| GET | `/api/organization/customers` | `view-customers` |
+| POST | `/api/organization/customers` | `create-customers` |
+| GET | `/api/organization/customers/{customer}` | `view-customers` |
+| PUT | `/api/organization/customers/{customer}` | `update-customers` |
+| DELETE | `/api/organization/customers/{customer}` | `delete-customers` |
+
+**Create customer request:**
 
 ```json
 {
-    "email": "admin@example.com",
-    "password": "password"
+  "name": "John Doe",
+  "email": "john@example.com",
+  "phone": "9876543210",
+  "address": "New Delhi",
+  "status": "active"
 }
 ```
 
-Successful response:
+Validation:
+
+- `name`: Required, string, maximum 255 characters.
+- `email`: Optional, valid email, maximum 255 characters.
+- `phone`: Optional, string, maximum 20 characters.
+- `address`: Optional, string.
+- `status`: Optional, `active` or `inactive`.
+
+Update requests support the same fields. The name must be supplied if included.
+
+Customer listing is paginated with 10 records per page.
+
+### 3.4 Products
+
+| Method | Endpoint | Permission |
+|---|---|---|
+| GET | `/api/organization/products` | `view-products` |
+| POST | `/api/organization/products` | `create-products` |
+| GET | `/api/organization/products/{product}` | `view-products` |
+| PUT | `/api/organization/products/{product}` | `update-products` |
+| DELETE | `/api/organization/products/{product}` | `delete-products` |
+
+**Create product request:**
 
 ```json
 {
-    "success": true,
-    "message": "Login successful",
-    "data": {
-        "user": {
-            "id": 1,
-            "name": "Admin",
-            "email": "admin@example.com"
-        }
+  "name": "Premium Wheat Flour",
+  "sku": "WHEAT-001",
+  "description": "Premium quality wheat flour",
+  "price": 450,
+  "status": "active"
+}
+```
+
+Validation:
+
+- `name`: Required, string, maximum 255 characters.
+- `sku`: Required, string, maximum 255 characters, unique within the organization.
+- `description`: Optional, string.
+- `price`: Required, numeric, minimum 0.
+- `status`: Optional, `active` or `inactive`.
+
+Update requests support the same fields. Stock quantity is managed through inventory endpoints rather than product creation or update.
+
+Product listing is paginated with 10 records per page.
+
+### 3.5 Inventory management
+
+| Method | Endpoint | Permission |
+|---|---|---|
+| POST | `/api/organization/products/{product}/adjust-stock` | `adjust-stock` |
+| GET | `/api/organization/products/{product}/inventory-transactions` | `view-products` |
+
+**Adjust stock request:**
+
+```json
+{
+  "type": "addition",
+  "quantity": 50,
+  "reason": "New stock received"
+}
+```
+
+Validation:
+
+- `type`: Required, `addition` or `subtraction`.
+- `quantity`: Required integer, minimum 1.
+- `reason`: Optional string, maximum 255 characters.
+
+The API records inventory movements with:
+
+- Product ID.
+- User ID.
+- Movement type.
+- Quantity.
+- Previous quantity.
+- New quantity.
+- Reason.
+
+Stock adjustments use database transactions and product row locking.
+
+Subtracting more stock than is available returns HTTP 409.
+
+Inventory transaction history is paginated with 10 records per page.
+
+### 3.6 Orders
+
+| Method | Endpoint | Permission |
+|---|---|---|
+| GET | `/api/organization/orders` | `view-orders` |
+| POST | `/api/organization/orders` | `create-orders` |
+| GET | `/api/organization/orders/{order}` | `view-orders` |
+| PUT | `/api/organization/orders/{order}` | `update-orders` |
+| DELETE | `/api/organization/orders/{order}` | `delete-orders` |
+| PATCH | `/api/organization/orders/{order}/status` | `update-order-status` |
+| PATCH | `/api/organization/orders/{order}/assign` | `assign-orders` |
+| GET | `/api/organization/orders/{order}/activities` | `view-orders` |
+
+**Create order request:**
+
+```json
+{
+  "customer_id": 1,
+  "order_date": "2026-12-06",
+  "priority": "normal",
+  "discount": 50,
+  "items": [
+    {
+      "product_id": 1,
+      "quantity": 2
+    },
+    {
+      "product_id": 2,
+      "quantity": 1
     }
+  ]
 }
 ```
 
-For the Sanctum SPA flow, the frontend first obtains a CSRF cookie from `/sanctum/csrf-cookie`, then sends the login request with the required cookies and CSRF token.
+Validation:
 
-### Logout
+- `customer_id`: Required, existing customer belonging to the organization.
+- `order_date`: Required, valid date.
+- `priority`: Optional, `low`, `normal`, `high`, or `urgent`.
+- `discount`: Optional numeric value, minimum 0.
+- `items`: Required array containing at least one item.
+- `items.*.product_id`: Required existing product ID, distinct within the request.
+- `items.*.quantity`: Required integer, minimum 1.
 
-**POST** `/api/logout`
+Order totals are calculated by the backend. The current tax rate is 10%.
 
-Invalidates the authenticated session.
+Product name, SKU, and unit price are stored as order-item snapshots.
 
-### Get Authenticated User
-
-**GET** `/api/user`
-
-Returns the currently authenticated user's information.
-
----
-
-## 3. Dashboard APIs
-
-### Dashboard Summary
-
-**GET** `/api/dashboard/summary`
-
-Returns real statistics from the database.
-
-Example response:
-
-```json
-{
-    "success": true,
-    "message": "Dashboard data retrieved successfully",
-    "data": {
-        "total_orders": 500,
-        "pending_orders": 120,
-        "confirmed_orders": 85,
-        "processing_orders": 63,
-        "completed_orders": 200,
-        "cancelled_orders": 32,
-        "total_revenue": 250000.00,
-        "average_order_value": 1250.00,
-        "total_customers": 150,
-        "total_products": 80
-    }
-}
-```
-
-### Revenue Trend
-
-**GET** `/api/dashboard/revenue-trend`
-
-Query parameters:
+**Order listing filters:**
 
 | Parameter | Description |
 |---|---|
-| `period` | `day`, `week`, or `month` |
-| `from` | Start date |
-| `to` | End date |
-
-Returns revenue grouped by the requested period.
-
-Dashboard statistics must come from actual database records, not hardcoded values.
-
----
-
-## 4. Customer APIs
-
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/customers` | List customers |
-| POST | `/customers` | Create customer |
-| GET | `/customers/{id}` | View customer |
-| PUT | `/customers/{id}` | Update customer |
-| DELETE | `/customers/{id}` | Delete or deactivate customer |
-
-### Customer Listing
-
-**GET** `/api/customers`
-
-Supported query parameters:
-
-| Parameter | Description |
-|---|---|
-| `search` | Search by name, email, or phone |
-| `status` | Filter by customer status |
-| `page` | Page number |
-| `per_page` | Records per page |
-| `sort_by` | Sort field |
-| `sort_direction` | `asc` or `desc` |
-
-Example:
-
-```text
-GET /api/customers?search=john&status=active&page=1&per_page=15
-```
-
-### Create Customer
-
-**POST** `/api/customers`
-
-Request:
-
-```json
-{
-    "name": "John Doe",
-    "email": "john@example.com",
-    "phone": "9876543210",
-    "address": "Delhi, India",
-    "status": "active"
-}
-```
-
-### Customer Details
-
-**GET** `/api/customers/{id}`
-
-The response should include:
-
-- Customer information
-- Total orders
-- Pending orders
-- Completed orders
-- Cancelled orders
-- Total order value
-- Recent orders
-
----
-
-## 5. Product APIs
-
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/products` | List products |
-| POST | `/products` | Create product |
-| GET | `/products/{id}` | View product |
-| PUT | `/products/{id}` | Update product |
-| DELETE | `/products/{id}` | Delete or deactivate product |
-
-### Product Listing
-
-**GET** `/api/products`
-
-Supported query parameters:
-
-| Parameter | Description |
-|---|---|
-| `search` | Search by product name or SKU |
-| `status` | Filter by product status |
-| `page` | Page number |
-| `per_page` | Records per page |
-| `sort_by` | Sort field |
-| `sort_direction` | `asc` or `desc` |
-
-### Create Product
-
-**POST** `/api/products`
-
-Request:
-
-```json
-{
-    "name": "Premium Wheat Flour",
-    "sku": "ATT-001",
-    "description": "Premium quality wheat flour",
-    "price": 500.00,
-    "stock_quantity": 100,
-    "status": "active"
-}
-```
-
-The backend must validate the product data before saving it.
-
----
-
-## 6. Order APIs
-
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/orders` | List orders |
-| POST | `/orders` | Create order |
-| GET | `/orders/{id}` | View order |
-| PUT | `/orders/{id}` | Update order |
-| DELETE | `/orders/{id}` | Delete or cancel order |
-| POST | `/orders/{id}/status` | Change order status |
-| POST | `/orders/{id}/assign` | Assign order to employee |
-| POST | `/orders/{id}/notes` | Add order note |
-
-### Order Listing
-
-**GET** `/api/orders`
-
-Supported query parameters:
-
-| Parameter | Description |
-|---|---|
-| `search` | Search by order number or customer |
+| `search` | Search order number or customer name |
 | `status` | Filter by order status |
 | `priority` | Filter by priority |
-| `customer_id` | Filter by customer |
-| `assigned_to` | Filter by assigned employee |
-| `from` | Filter by start date |
-| `to` | Filter by end date |
-| `page` | Page number |
-| `per_page` | Records per page |
-| `sort_by` | Sort field |
-| `sort_direction` | `asc` or `desc` |
+| `order_date` | Filter by order date |
+| `per_page` | Records per page; default 10, maximum 100 |
 
-Example:
+**Update order:**
 
-```text
-GET /api/orders?status=pending&priority=high&page=1&per_page=15
-```
+Supports updating customer, order date, priority, discount, and items, subject to order status restrictions.
 
-### Create Order
+The `version` field is required for updates to prevent concurrent changes from overwriting one another.
 
-**POST** `/api/orders`
-
-Request:
+**Update status request:**
 
 ```json
 {
-    "customer_id": 1,
-    "priority": "normal",
-    "items": [
-        {
-            "product_id": 1,
-            "quantity": 2
-        },
-        {
-            "product_id": 2,
-            "quantity": 1
-        }
-    ]
+  "status": "confirmed",
+  "version": 1
 }
 ```
 
-The backend will:
+Supported statuses:
 
-1. Validate the customer and products.
-2. Check product availability.
-3. Fetch current product prices.
-4. Calculate subtotal, discounts, taxes, and total.
-5. Create the order and order items.
-6. Set the initial status to `pending`.
-7. Save the order within a database transaction.
+- `draft`
+- `pending`
+- `confirmed`
+- `processing`
+- `ready`
+- `completed`
+- `cancelled`
 
-The frontend must not be trusted to calculate or submit the final order total.
+Supported status transitions:
 
-### View Order
+| Current status | Allowed next status |
+|---|---|
+| Draft | Pending, Cancelled |
+| Pending | Confirmed, Cancelled |
+| Confirmed | Processing, Cancelled |
+| Processing | Ready |
+| Ready | Completed |
+| Completed | None |
+| Cancelled | None |
 
-**GET** `/api/orders/{id}`
+Additional rules:
+
+- Stock is deducted when an order is confirmed.
+- Stock is restored when a stock-deducted order is cancelled.
+- Orders cannot be cancelled after processing starts.
+- Staff can move their assigned orders from Confirmed to Processing and from Processing to Ready.
+- Admin and Manager users can manage order status transitions.
+- Version conflicts return HTTP 409.
+
+**Assign order request:**
+
+```json
+{
+  "assigned_to": 3,
+  "version": 1
+}
+```
+
+Only Admin and Manager users can assign orders. The assigned employee must be active and belong to the same organization.
+
+Orders can only be deleted while in Draft or Cancelled status. Deletion uses soft deletes.
+
+### 3.7 User management
+
+| Method | Endpoint | Permission |
+|---|---|---|
+| GET | `/api/organization/users` | `view-users` |
+| POST | `/api/organization/users` | `create-users` |
+| PUT | `/api/organization/users/{user}` | `update-users` |
+| PATCH | `/api/organization/users/{user}/status` | `update-users` |
+
+**Create user request:**
+
+```json
+{
+  "name": "John Doe",
+  "email": "john@example.com",
+  "password": "password123",
+  "role": "Staff"
+}
+```
+
+Validation:
+
+- `name`: Required, string, maximum 255 characters.
+- `email`: Required, valid email, unique across users.
+- `password`: Required, minimum 8 characters.
+- `role`: Required, `Admin`, `Manager`, or `Staff`.
+
+**Update user request:**
+
+```json
+{
+  "name": "John Smith",
+  "email": "john.smith@example.com",
+  "role": "Manager"
+}
+```
+
+At least one field must be provided.
+
+**Update user status request:**
+
+```json
+{
+  "is_active": false
+}
+```
+
+Access restrictions:
+
+- Only Admin users can create Admin accounts.
+- Managers cannot modify Admin accounts or assign the Admin role.
+- Managers can manage Staff account status only.
+- Users cannot change their own role or deactivate themselves.
+- Deactivating a user revokes their existing Sanctum tokens.
+- Users cannot access or manage users from another organization.
+
+User listing is paginated with 20 records per page.
+
+## 4. Platform APIs
+
+Platform APIs use the `/api/platform` prefix and require Platform Super Admin access.
+
+### Organization management
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/platform/organizations` | List organizations |
+| POST | `/api/platform/organizations` | Create organization |
+| GET | `/api/platform/organizations/{organization}` | View organization |
+| PUT | `/api/platform/organizations/{organization}` | Update organization |
+| PATCH | `/api/platform/organizations/{organization}/status` | Activate or deactivate organization |
+
+**Create organization request:**
+
+```json
+{
+  "name": "ABC Company",
+  "slug": "abc-company",
+  "email": "contact@abc.com",
+  "phone": "9876543210"
+}
+```
+
+Validation:
+
+- `name`: Required, string, maximum 255 characters.
+- `slug`: Required, unique, alpha-numeric characters, dashes or underscores.
+- `email`: Optional, valid email, maximum 255 characters.
+- `phone`: Optional, string, maximum 20 characters.
+
+New organizations are created with `active` status.
+
+**Update organization status request:**
+
+```json
+{
+  "status": "inactive"
+}
+```
+
+Allowed values: `active`, `inactive`.
+
+**Organization listing filters:**
+
+| Parameter | Description |
+|---|---|
+| `search` | Search by name, email, or slug |
+| `status` | Filter by organization status |
+| `per_page` | Records per page; default 10 |
+
+Organization list and detail responses include counts of users, customers, products, and orders.
+
+## 5. Reports
+
+All report endpoints require the `view-reports` permission.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/organization/reports/sales` | Sales report |
+| GET | `/api/organization/reports/orders` | Order report |
+| GET | `/api/organization/reports/product-performance` | Product performance report |
+| GET | `/api/organization/reports/inventory` | Inventory report |
+
+### Common date filters
+
+Reports support:
+
+| Parameter | Description |
+|---|---|
+| `from_date` | Start date |
+| `to_date` | End date; must be on or after `from_date` |
+
+### Sales report
+
+Includes completed orders only.
 
 Returns:
 
-- Order information
-- Customer information
-- Order items
-- Assigned employee
-- Current status
-- Status history
-- Order notes
-- Relevant activity history
+- Total completed orders.
+- Total subtotal.
+- Total discount.
+- Total tax.
+- Total revenue.
+- Average order value.
+- Daily sales grouped by date.
 
-### Update Order
+### Order report
 
-**PUT** `/api/orders/{id}`
+Returns:
 
-Allows updating permitted order information and items according to the order's current status.
+- Total orders.
+- Orders grouped by status.
+- Orders grouped by priority.
 
-The backend must enforce the order modification rules.
+### Product performance report
 
-### Change Order Status
+Includes completed orders only.
 
-**POST** `/api/orders/{id}/status`
+Returns product-level:
 
-Request:
+- Total quantity sold.
+- Total revenue.
+- Total distinct orders.
 
-```json
-{
-    "status": "confirmed",
-    "remarks": "Order confirmed successfully"
-}
-```
+Supports `per_page` (default 10, maximum 100).
 
-The backend must verify that the requested transition is allowed.
+### Inventory report
 
-For example, changing an order from `pending` to `confirmed` is allowed, but changing a completed order back to pending is not allowed.
+Returns:
 
-Inventory updates must happen within a database transaction.
+- Total products.
+- Low-stock product count.
+- Paginated product stock information.
+- Inventory transaction totals.
+- Additions and subtractions grouped by movement type.
 
-### Assign Order
+Additional filters:
 
-**POST** `/api/orders/{id}/assign`
+| Parameter | Description |
+|---|---|
+| `low_stock` | Filter products with stock quantity ≤ 5 |
+| `per_page` | Records per page; default 10, maximum 100 |
 
-Request:
+## 6. Response format
 
-```json
-{
-    "assigned_to": 2
-}
-```
-
-The backend must verify that the assigned user is an active and eligible employee.
-
-### Add Order Note
-
-**POST** `/api/orders/{id}/notes`
-
-Request:
+Most endpoints return a JSON response with the following structure:
 
 ```json
 {
-    "note": "Customer requested priority delivery."
+  "success": true,
+  "message": "Operation completed successfully.",
+  "data": {}
 }
 ```
 
-The note should be associated with the authenticated user who created it.
+Some endpoints, such as the authenticated user endpoint, return their own response structure.
 
----
+Paginated endpoints return Laravel pagination metadata inside `data`.
 
-## 7. Notification APIs
+## 7. HTTP status codes
 
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/notifications` | List notifications |
-| PATCH | `/notifications/{id}/read` | Mark notification as read |
-| POST | `/notifications/read-all` | Mark all notifications as read |
+| Status | Meaning |
+|---|---|
+| 200 | Request successful |
+| 201 | Resource created successfully |
+| 401 | Unauthenticated |
+| 403 | Authenticated but not authorized |
+| 404 | Resource not found or outside the accessible organization |
+| 409 | Conflict, such as insufficient stock or version mismatch |
+| 422 | Validation error or business-rule validation failure |
+| 500 | Internal server error |
 
-Notifications may include:
+## 8. Multi-tenancy and data isolation
 
-- New order assigned to an employee
-- Order confirmed
-- Order cancelled
-- Order requiring attention
+The application uses a shared database with organization-based data isolation.
 
-The notification list should support read and unread states.
+- Tenant-owned customers, products, and orders are scoped by `organization_id`.
+- Inventory transaction queries explicitly filter by organization.
+- Organization middleware verifies user and organization status.
+- Platform administration uses separate middleware.
+- Cross-organization resource access is prevented.
 
-Real-time notifications using Laravel Broadcasting or WebSockets can be added as an enhancement.
+## 9. Permissions
 
----
+The system uses Spatie Laravel Permission for organization-level access control.
 
-## 8. Standard API Response Format
+The implemented permission names include:
 
-All successful API responses should follow a consistent structure.
+- `view-dashboard`
+- `view-customers`
+- `create-customers`
+- `update-customers`
+- `delete-customers`
+- `view-products`
+- `create-products`
+- `update-products`
+- `delete-products`
+- `adjust-stock`
+- `view-orders`
+- `create-orders`
+- `update-orders`
+- `delete-orders`
+- `assign-orders`
+- `update-order-status`
+- `view-users`
+- `create-users`
+- `update-users`
+- `delete-users`
+- `view-reports`
 
-### Success Response
+Platform Super Admin access is handled separately and is not an organization role.
 
-```json
-{
-    "success": true,
-    "message": "Order created successfully",
-    "data": {}
-}
-```
+## 10. Testing
 
-### Paginated Response
+The API is covered by Laravel feature tests for authentication, organization isolation, customers, products, orders, inventory, reports, user management, and platform organization management.
 
-```json
-{
-    "success": true,
-    "message": "Orders retrieved successfully",
-    "data": {
-        "items": [],
-        "pagination": {
-            "current_page": 1,
-            "per_page": 15,
-            "total": 100,
-            "last_page": 7
-        }
-    }
-}
-```
+Latest verified test result:
 
-The exact pagination structure will be implemented consistently across listing APIs.
-
----
-
-## 9. Error Handling
-
-All API errors should use a consistent response format.
-
-### Validation Error — 422
-
-```json
-{
-    "success": false,
-    "message": "Validation failed",
-    "errors": {
-        "customer_id": [
-            "The selected customer is invalid."
-        ],
-        "items": [
-            "An order must contain at least one product."
-        ]
-    }
-}
-```
-
-### Unauthenticated — 401
-
-```json
-{
-    "success": false,
-    "message": "Unauthenticated",
-    "data": null
-}
-```
-
-### Unauthorized — 403
-
-```json
-{
-    "success": false,
-    "message": "You are not authorized to perform this action.",
-    "data": null
-}
-```
-
-### Not Found — 404
-
-```json
-{
-    "success": false,
-    "message": "Resource not found",
-    "data": null
-}
-```
-
-### Business Rule Conflict — 409
-
-```json
-{
-    "success": false,
-    "message": "Insufficient stock available.",
-    "data": null
-}
-```
-
-### Internal Server Error — 500
-
-```json
-{
-    "success": false,
-    "message": "Something went wrong. Please try again later.",
-    "data": null
-}
-```
-
-Internal errors must be logged securely. Stack traces, database credentials, secrets, and other sensitive information must not be exposed to API consumers.
-
----
-
-## 10. API Validation Rules
-
-Validation must be performed on the backend using Laravel Form Requests or equivalent validation logic.
-
-Important rules:
-
-- Customer must exist and be eligible for the operation.
-- An order must contain at least one product.
-- Product must exist and be active.
-- Quantity must be greater than zero.
-- Product stock must be sufficient when confirming an order.
-- Order status must be a valid status.
-- Invalid status transitions must be rejected.
-- Assigned employee must exist and be eligible.
-- Product SKU must be unique.
-- Customer email must follow the required format.
-- Prices and totals must be calculated by the backend.
-
-Frontend validation is useful for user experience, but it does not replace backend validation.
-
----
-
-## 11. Authorization
-
-Authentication will be handled using Laravel Sanctum.
-
-Authorization will be enforced through Laravel Policies and role/permission checks.
-
-Examples:
-
-- Only authorized users can create or update products.
-- Only authorized users can delete or deactivate customers.
-- Only users with the appropriate permission can assign orders.
-- Only authorized users can change order statuses.
-- Employees should only access actions permitted by their roles.
-
-Every protected endpoint must verify the authenticated user's permissions.
-
----
-
-## 12. Performance Considerations
-
-The API should be designed to support large datasets.
-
-Important practices:
-
-- Use pagination for listing endpoints.
-- Add database indexes for frequently filtered columns.
-- Use eager loading to avoid N+1 queries.
-- Select only the required database columns.
-- Avoid loading all records into memory.
-- Use appropriate database transactions for order and inventory operations.
-- Use caching for suitable dashboard statistics if needed.
-- Move suitable notification and email tasks to queues.
-
----
-
-## 13. API Documentation Tools
-
-During development, API requests and responses will be documented and tested using Postman.
-
-The final repository will include a Postman collection or equivalent API documentation so that endpoints can be tested independently of the frontend.
-
+**89 tests passed — 318 assertions.**
