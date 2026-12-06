@@ -21,6 +21,12 @@ const canAssignOrders = () => {
 
 const order = ref(null)
 const activities = ref([])
+const notes = ref([])
+const newNote = ref('')
+const notesLoading = ref(false)
+const noteSubmitting = ref(false)
+const noteMessage = ref('')
+const noteError = ref('')
 const loading = ref(true)
 const errorMessage = ref('')
 const selectedStatus = ref('')
@@ -76,6 +82,56 @@ async function loadActivities() {
     activities.value = response.data.data.data ?? []
   } catch (error) {
     console.error('Unable to load order activities:', error)
+  }
+}
+
+async function loadNotes() {
+  notesLoading.value = true
+
+  try {
+    const response = await api.get(
+      `/organization/orders/${route.params.id}/notes`
+    )
+
+    notes.value = response.data.data.data ?? []
+  } catch (error) {
+    noteError.value =
+      error.response?.data?.message || 'Unable to load order notes.'
+  } finally {
+    notesLoading.value = false
+  }
+}
+
+async function addNote() {
+  const note = newNote.value.trim()
+
+  if (!note) {
+    noteError.value = 'Please enter a note.'
+    return
+  }
+
+  noteSubmitting.value = true
+  noteMessage.value = ''
+  noteError.value = ''
+
+  try {
+    await api.post(
+      `/organization/orders/${route.params.id}/notes`,
+      { note }
+    )
+
+    newNote.value = ''
+    noteMessage.value = 'Note added successfully.'
+
+    await Promise.all([
+      loadNotes(),
+      loadActivities(),
+    ])
+  } catch (error) {
+    noteError.value =
+      error.response?.data?.message || 'Unable to add note.'
+  } finally {
+    noteSubmitting.value = false
   }
 }
 
@@ -207,6 +263,7 @@ onMounted(async () => {
     await Promise.all([
       loadActivities(),
       loadEmployees(),
+      loadNotes(),
     ])
   }
 })
@@ -300,50 +357,75 @@ onMounted(async () => {
             </div>
             </div>
 
-        <div class="rounded-xl border border-gray-200 bg-white p-6">
-            <h3 class="text-lg font-semibold text-gray-900">
-                Update Order Status
-            </h3>
+            <div class="rounded-xl border border-gray-200 bg-white p-6">
+  <h3 class="text-lg font-semibold text-gray-900">Order Notes</h3>
 
-            <div class="mt-4 flex flex-wrap items-end gap-3">
-                <div class="w-full sm:w-64">
-                <label class="mb-2 block text-sm font-medium text-gray-700">
-                    New Status
-                </label>
+  <form @submit.prevent="addNote" class="mt-4">
+    <label class="mb-2 block text-sm font-medium text-gray-700">
+      Add a note
+    </label>
 
-                <select
-                    v-model="selectedStatus"
-                    class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-                >
-                    <option value="">Select status</option>
+    <textarea
+      v-model="newNote"
+      rows="3"
+      maxlength="5000"
+      placeholder="Write an update or note about this order..."
+      class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+    ></textarea>
 
-                    <option
-                    v-for="status in availableStatuses()"
-                    :key="status"
-                    :value="status"
-                    >
-                    {{ formatLabel(status) }}
-                    </option>
-                </select>
-                </div>
+    <div class="mt-3 flex items-center justify-between">
+      <span class="text-xs text-gray-500">
+        {{ newNote.length }}/5000 characters
+      </span>
 
-                <button
-                @click="updateOrderStatus"
-                :disabled="!selectedStatus || statusLoading"
-                class="rounded-lg bg-blue-600 px-5 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                {{ statusLoading ? 'Updating...' : 'Update Status' }}
-                </button>
-            </div>
+      <button
+        type="submit"
+        :disabled="!newNote.trim() || noteSubmitting"
+        class="rounded-lg bg-blue-600 px-5 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {{ noteSubmitting ? 'Adding...' : 'Add Note' }}
+      </button>
+        </div>
+    </form>
 
-            <p v-if="statusMessage" class="mt-3 text-sm text-green-600">
-                {{ statusMessage }}
+    <p v-if="noteMessage" class="mt-3 text-sm text-green-600">
+        {{ noteMessage }}
+    </p>
+
+    <p v-if="noteError" class="mt-3 text-sm text-red-600">
+        {{ noteError }}
+    </p>
+
+    <div class="mt-6 border-t border-gray-100 pt-5">
+        <h4 class="text-sm font-semibold text-gray-800">Previous Notes</h4>
+
+        <p v-if="notesLoading" class="mt-3 text-sm text-gray-500">
+        Loading notes...
+        </p>
+
+        <div v-else-if="notes.length" class="mt-4 space-y-4">
+        <div
+            v-for="note in notes"
+            :key="note.id"
+            class="rounded-lg bg-gray-50 p-4"
+        >
+            <p class="whitespace-pre-wrap text-sm text-gray-800">
+            {{ note.note }}
             </p>
 
-            <p v-if="statusError" class="mt-3 text-sm text-red-600">
-                {{ statusError }}
+            <p class="mt-2 text-xs text-gray-500">
+            {{ note.user?.name || 'Former user' }}
+            ·
+            {{ formatDateTime(note.created_at) }}
             </p>
-       </div>
+        </div>
+        </div>
+
+        <p v-else class="mt-3 text-sm text-gray-500">
+        No notes added to this order yet.
+        </p>
+    </div>
+    </div>
 
       <div class="rounded-xl border border-gray-200 bg-white p-6">
         <div class="flex flex-wrap items-center justify-between gap-4">
