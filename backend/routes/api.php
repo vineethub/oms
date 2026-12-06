@@ -12,21 +12,28 @@ use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\Platform\OrganizationController as PlatformOrganizationController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\NotificationController;
 
 Route::get('/user', function (Request $request) {
     return $request->user()->load('roles');
-})->middleware('auth:sanctum');
+})->middleware(['auth:sanctum', 'throttle:api']);
 
  // Authentication APIs
- Route::post('/login', [AuthController::class, 'login']);
+ Route::post('/login', [AuthController::class, 'login'])
+     ->middleware('throttle:login');
 
  Route::post('/logout', [AuthController::class, 'logout'])
-     ->middleware('auth:sanctum');
+     ->middleware(['auth:sanctum', 'throttle:api']);
 
 // Organization-specific routes
-Route::middleware(['auth:sanctum', 'organization'])
+Route::middleware(['auth:sanctum', 'throttle:api', 'organization'])
     ->prefix('organization')
     ->group(function () {
+
+        // Notifications
+        Route::get('/notifications', [NotificationController::class, 'index']);
+        Route::patch('/notifications/read-all', [NotificationController::class, 'markAllAsRead']);
+        Route::patch('/notifications/{id}/read', [NotificationController::class, 'markAsRead']);
 
         Route::get('/profile', function (Request $request) {
             return response()->json([
