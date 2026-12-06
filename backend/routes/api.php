@@ -11,12 +11,19 @@ use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\Platform\OrganizationController as PlatformOrganizationController;
 use App\Http\Controllers\Api\ReportController;
-
+use App\Http\Controllers\Api\AuthController;
 
 Route::get('/user', function (Request $request) {
     return $request->user();
+
 })->middleware('auth:sanctum');
 
+ // Authentication APIs
+ Route::post('/login', [AuthController::class, 'login']);
+
+ Route::post('/logout', [AuthController::class, 'logout'])
+     ->middleware('auth:sanctum');
+     
 // Organization-specific routes
 Route::middleware(['auth:sanctum', 'organization'])
     ->prefix('organization')
@@ -163,7 +170,6 @@ Route::middleware(['auth:sanctum', 'organization'])
             '/users/{user}/status',
             [UserController::class, 'updateStatus']
         );
-
 
     });
 
